@@ -52,6 +52,6 @@ LOCAL_MODEL_URL=http://127.0.0.1:8000/v1 npm start
 本仓库同时支持 Node 版和静态版。Pages 构建使用相对路径，输出到 dist-pages，不依赖 /api/model。照片、成绩和设置存入浏览器当前站点下的专用数据库，同一 GitHub Pages 域名下其他项目也属于同一来源，请仅在可信环境处理脱敏数据。
 
 - 运行 `npm ci && npm run build:pages && npm run test:pages` 可在 /exam-analysis/ 路径模拟静态部署。
-- 在仓库 Settings → Pages 将 Source 设为 GitHub Actions。部署工作流为 .github/workflows/pages.yml。推送 main 或在 Actions 手动运行，测试通过后仅发布 dist-pages。私有仓库需账户支持 Pages，网页可能公开可见。
+- 在仓库 Settings → Pages 将 Source 设为 GitHub Actions。部署工作流为 .github/workflows/pages.yml。推送 main 或在 Actions 手动运行，测试通过后仅发布 dist-pages，随后在发布地址执行浏览器验证。私有仓库需账户支持 Pages，网页可能公开可见。
 - 可用 `PAGES_URL=https://alobe.github.io/exam-analysis/ npm run test:pages` 验证线上站点。测试使用独立浏览器上下文和模拟模型，不会上传真实照片。
 - Pages 版从浏览器直连 HTTPS 模型端点。该端点需允许站点来源的 CORS 预检及 POST 请求，允许 Content-Type、Authorization 请求头。请使用短期、限额的个人密钥，避免在共享设备输入密钥。不要把密钥写入源码、GitHub Actions 或构建环境。无法开放跨域访问时可使用 Node 版。

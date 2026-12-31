@@ -42,14 +42,33 @@ jobs:
     permissions:
       pages: write
       id-token: write
+    outputs:
+      site: ${{ steps.publish.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
     steps:
       - id: publish
         uses: actions/deploy-pages@v5
-      - name: Verify deployed HTML
-        env:
-          SITE_URL: ${{ steps.publish.outputs.page_url }}
+
+  verify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PAGES_URL: ${{ needs.deploy.outputs.site }}
+      CHROME_BIN: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Check published site
         run: |
-          curl --fail --location --retry 5 --retry-all-errors "$SITE_URL" | grep -F '阅卷台'
+          test -n "$PAGES_URL"
+          curl --fail --location --retry 5 --retry-all-errors "$PAGES_URL" | grep -F '阅卷台'
+          npm run test:pages
