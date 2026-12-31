@@ -55,3 +55,7 @@ LOCAL_MODEL_URL=http://127.0.0.1:8000/v1 npm start
 - 在仓库 Settings → Pages 将 Source 设为 GitHub Actions。部署工作流为 .github/workflows/pages.yml。推送 main 或在 Actions 手动运行，测试通过后仅发布 dist-pages，随后在发布地址执行浏览器验证。私有仓库需账户支持 Pages，网页可能公开可见。
 - 可用 `PAGES_URL=https://alobe.github.io/exam-analysis/ npm run test:pages` 验证线上站点。测试使用独立浏览器上下文和模拟模型，不会上传真实照片。
 - Pages 版从浏览器直连 HTTPS 模型端点。该端点需允许站点来源的 CORS 预检及 POST 请求，允许 Content-Type、Authorization 请求头。请使用短期、限额的个人密钥，避免在共享设备输入密钥。不要把密钥写入源码、GitHub Actions 或构建环境。无法开放跨域访问时可使用 Node 版。
+
+## 推理强度
+
+在「模型设置」选择默认、低、中、高或极高，保存后对连接测试及后续阅卷生效。默认不传推理强度，其他档位分别发送 Chat Completions 顶层参数 `reasoning_effort` 的 `low`、`medium`、`high` 或 `xhigh`。设置保存在当前浏览器。模型支持的档位各异，建议先测试连接，不支持时选回默认。较高档位可能增加费用及耗时，系统不会自动降档重复请求。

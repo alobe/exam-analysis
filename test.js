@@ -1,3 +1,4 @@
+import { bodyFor, requestError } from './model.js'
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
 import http from 'node:http'
@@ -14,6 +15,16 @@ assert.deepEqual(
 )
 assert.equal(stats({ rows: [], max: 100 }).rate, '—')
 assert.equal(result({ score: 110 }, 100).score, null)
+for (const effort of [undefined, '', 'low', 'medium', 'high', 'xhigh']) {
+  const body = JSON.parse(bodyFor({ test: true, reasoning_effort: effort }))
+  assert.equal(Object.hasOwn(body, 'reasoning_effort'), !!effort)
+  if (effort) assert.equal(body.reasoning_effort, effort)
+}
+assert.throws(
+  () => bodyFor({ test: true, reasoning_effort: 'invalid' }),
+  /推理强度/,
+)
+assert.match(requestError(400, 'high'), /默认/)
 const calls = []
 const stub = http.createServer(async (req, res) => {
   let data = ''
@@ -25,6 +36,7 @@ const stub = http.createServer(async (req, res) => {
     url: req.url,
     auth: req.headers.authorization,
     model: body.model,
+    effort: body.reasoning_effort,
   })
   if (body.model === 'fail') {
     res.writeHead(401)
@@ -107,6 +119,7 @@ try {
   await dialog.locator('textarea').fill('选择题满分100')
   await dialog.getByRole('button', { name: /开始分析/ }).click()
   await field('接口地址').fill('local')
+  await field('推理强度').selectOption('high')
   await field('模型名称').fill('mock')
   await dialog.locator('input[type=password]').fill('test-secret')
   await click('测试连接')
@@ -116,6 +129,8 @@ try {
   assert.equal(await dialog.locator('select').inputValue(), 'grade')
   await dialog.getByRole('button', { name: /开始分析/ }).click()
   await click('测试同学')
+  assert.equal(calls[0].effort, 'high')
+  assert.equal(calls[1].effort, 'high')
   assert.equal(calls[1].content.length, 3)
   assert.ok(
     calls[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,'),

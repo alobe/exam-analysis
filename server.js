@@ -1,4 +1,4 @@
-import { bodyFor, parseResponse } from './model.js'
+import { bodyFor, parseResponse, requestError } from './model.js'
 import http from 'node:http'
 import https from 'node:https'
 import { lookup } from 'node:dns/promises'
@@ -8,7 +8,17 @@ import { readFile } from 'node:fs/promises'
 const fail = (msg) => {
   throw new Error(msg)
 }
-async function call({ base, model, key, images, rule, max, mode, test }) {
+async function call({
+  base,
+  model,
+  key,
+  images,
+  rule,
+  max,
+  mode,
+  test,
+  reasoning_effort,
+}) {
   if (!model?.trim() || !base?.trim()) fail('请填写模型名称和接口地址')
   const local = base === 'local' && process.env.LOCAL_MODEL_URL
   if (base === 'local' && !local)
@@ -35,7 +45,15 @@ async function call({ base, model, key, images, rule, max, mode, test }) {
       images.some((x) => !/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(x)))
   )
     fail('图片格式或数量不正确')
-  const body = bodyFor({ model, images, rule, max, mode, test })
+  const body = bodyFor({
+    model,
+    images,
+    rule,
+    max,
+    mode,
+    test,
+    reasoning_effort,
+  })
   return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? https : http).request(
       url,
@@ -61,11 +79,7 @@ async function call({ base, model, key, images, rule, max, mode, test }) {
         res.on('end', () => {
           try {
             if (res.statusCode !== 200)
-              fail(
-                '模型请求失败（' +
-                  res.statusCode +
-                  '），请检查地址、密钥、额度及模型权限',
-              )
+              fail(requestError(res.statusCode, reasoning_effort))
             resolve(parseResponse(raw, test))
           } catch (e) {
             reject(e)

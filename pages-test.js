@@ -60,6 +60,7 @@ try {
         })
       const content = req.postDataJSON().messages[0].content
       requests++
+      assert.equal(req.postDataJSON().reasoning_effort, 'xhigh')
       assert.equal(req.headers().authorization, 'Bearer fake-key')
       if (Array.isArray(content))
         assert.match(content[1].image_url.url, /^data:image\/jpeg;base64,/)
@@ -98,6 +99,9 @@ try {
     page.getByRole('button', { name, exact: true }).click()
   await click('模型设置')
   const dialog = page.locator('dialog')
+  const effort = dialog.getByLabel('推理强度', { exact: true })
+  assert.equal(await effort.inputValue(), '')
+  await effort.selectOption('xhigh')
   await dialog.getByLabel('接口地址').fill('https://model.invalid/v1')
   await dialog.locator('input[type=password]').fill('fake-key')
   await click('测试连接')
@@ -122,6 +126,10 @@ try {
   assert.equal(await page.locator('.metric strong').first().innerText(), '43份')
   assert.equal(requests, 2)
   await page.setViewportSize({ width: 390, height: 844 })
+  await click('模型设置')
+  assert.equal(await effort.inputValue(), 'xhigh')
+  await effort.selectOption('')
+  await page.keyboard.press('Escape')
   await click('成绩分析')
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])

@@ -1,3 +1,4 @@
+import { effortLabels } from './model.js'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   X,
@@ -95,6 +96,25 @@ export function Settings({ config, save }) {
       <label>
         模型名称
         <input required {...bind('model')} placeholder="例如 gpt-4o-mini" />
+      </label>
+      <label>
+        推理强度
+        <select
+          aria-label="推理强度"
+          disabled={busy}
+          {...bind('reasoning_effort')}
+        >
+          {Object.entries(effortLabels).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <small>
+          {c.reasoning_effort
+            ? '请确认模型支持这个档位。较高强度可能增加耗时和费用。'
+            : '默认不发送 reasoning_effort，适用于不支持此参数的模型。'}
+        </small>
       </label>
       <label>
         API Key
@@ -290,6 +310,8 @@ export function Upload({ files, setFiles, exam, start, busy, create, config }) {
       {config.ready && (
         <small>
           分析模型　{config.model} · {config.base}
+          <br />
+          推理强度　{effortLabels[config.reasoning_effort || '']}
         </small>
       )}
       <small>
