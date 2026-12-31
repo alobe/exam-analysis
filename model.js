@@ -57,8 +57,7 @@ export function parseResponse(raw, test) {
   if (!('score' in data)) fail('模型未返回总分，请重新分析或手动录入')
   return data
 }
-export async function directModel(payload) {
-  const { base, key, test } = payload
+export function modelEndpoint(base) {
   let url
   try {
     url = new URL(base)
@@ -76,6 +75,12 @@ export async function directModel(payload) {
   url.pathname = url.pathname.replace(/\/+$/, '')
   if (!url.pathname.endsWith('/chat/completions'))
     url.pathname = url.pathname.replace(/\/$/, '') + '/chat/completions'
+  return url
+}
+
+export async function directModel(payload) {
+  const { base, key, test } = payload
+  const url = modelEndpoint(base)
   const body = bodyFor(payload)
   let res
   try {

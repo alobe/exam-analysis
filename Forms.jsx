@@ -1,4 +1,5 @@
-import { effortLabels } from './model.js'
+import { canRemember } from './model-settings.js'
+import { effortLabels, modelEndpoint } from './model.js'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   X,
@@ -44,50 +45,100 @@ export function Modal({ title, close, children, wide }) {
     </dialog>
   )
 }
-export function Settings({ config, save }) {
+export function Settings({ settings, save, clear }) {
+  const { config, remembered, restoreFailed } = settings
   const [c, set] = useState(config),
+    [remember, rememberKey] = useState(remembered),
     [show, toggle] = useState(false),
     [msg, say] = useState(''),
-    [busy, wait] = useState(false)
+    [action, setAction] = useState('')
+  const busy = !!action
   function bind(k) {
     return {
       value: c[k] || '',
       onChange: (e) => {
-        set({ ...c, [k]: e.target.value, ...(k === 'base' ? { key: '' } : {}) })
+        if (k === 'base') {
+          rememberKey(false)
+          toggle(false)
+        }
+        set({
+          ...c,
+          [k]: e.target.value,
+          ...(k === 'base' ? { key: '', needsKey: false } : {}),
+        })
         say('')
       },
     }
   }
-  async function test() {
-    if (!c.base.trim() || !c.model.trim()) {
+  const next = {
+    ...c,
+    base: c.base.trim(),
+    model: c.model.trim(),
+    key: c.key?.trim() || '',
+  }
+  async function submit(action) {
+    if (busy) return
+    if (action !== 'clear' && (!next.base || !next.model)) {
       say('请填写接口地址和模型名称')
       return
     }
-    wait(true)
+    if (action !== 'clear' && (isPages || next.base !== 'local')) {
+      try {
+        modelEndpoint(next.base)
+      } catch (e) {
+        say(e.message + '，密钥请填入 API Key 栏。')
+        return
+      }
+    }
+    if (
+      action === 'clear' &&
+      !confirm(
+        '清除本浏览器保存的 API Key 和当前页面的密钥？考试数据和其他设置将保留。',
+      )
+    )
+      return
+    setAction(action)
+    say('')
     try {
-      await modelApi({ ...c, test: true })
-      say('连接成功，文字请求已通过。请使用支持图片的模型。')
+      if (action === 'test') {
+        await modelApi({ ...next, test: true })
+        say('连接成功，文字请求已通过。请使用支持图片的模型。')
+      } else if (action === 'clear') {
+        await clear()
+        set({ ...c, key: '', needsKey: false })
+        rememberKey(false)
+        toggle(false)
+        say('密钥已清除。')
+      } else {
+        await save(next, remember)
+      }
     } catch (e) {
-      say(e.message)
+      if (action === 'test') say(e.message)
+      else if (action === 'clear') say('清除失败，请检查浏览器存储后重试。')
+      else
+        say(
+          remember
+            ? '无法加密保存，请检查浏览器存储，或取消勾选后仅在本页使用。'
+            : '保存失败，请检查浏览器存储后重试。',
+        )
     } finally {
-      wait(false)
+      setAction('')
     }
   }
   return (
     <form
+      className="modelForm"
       onSubmit={(e) => {
         e.preventDefault()
-        save({ ...c, base: c.base.trim(), model: c.model.trim() })
+        submit('save')
       }}
     >
       <p>接入支持图片的 OpenAI 兼容模型（Chat Completions）。</p>
-      {c.needsKey && !c.key && (
-        <small className="orange">请重新输入密钥后保存。</small>
-      )}
       <label>
         接口地址
         <input
           required
+          disabled={busy}
           pattern={isPages ? 'https://.+' : 'https://.+|local'}
           {...bind('base')}
           placeholder="https://api.openai.com/v1"
@@ -95,7 +146,12 @@ export function Settings({ config, save }) {
       </label>
       <label>
         模型名称
-        <input required {...bind('model')} placeholder="例如 gpt-4o-mini" />
+        <input
+          required
+          disabled={busy}
+          {...bind('model')}
+          placeholder="例如 gpt-4o-mini"
+        />
       </label>
       <label>
         推理强度
@@ -116,12 +172,15 @@ export function Settings({ config, save }) {
             : '默认不发送 reasoning_effort，适用于不支持此参数的模型。'}
         </small>
       </label>
-      <label>
-        API Key
+      <div className="credential">
+        <label htmlFor="model-api-key">API Key</label>
         <div className="secret">
           <input
+            id="model-api-key"
             type={show ? 'text' : 'password'}
             autoComplete="off"
+            spellCheck={false}
+            disabled={busy}
             {...bind('key')}
             placeholder={
               c.base.includes('api.openai.com')
@@ -138,27 +197,65 @@ export function Settings({ config, save }) {
             {show ? <EyeOff size={18} /> : <Eye size={18} />}
           </button>
         </div>
-      </label>
+        <div className="between">
+          <label className="radio">
+            <input
+              type="checkbox"
+              disabled={busy || !canRemember}
+              checked={remember}
+              onChange={(e) => rememberKey(e.target.checked)}
+            />
+            记住 API Key
+          </label>
+          {(config.key || restoreFailed) && (
+            <button
+              type="button"
+              className="plain danger"
+              disabled={busy}
+              onClick={() => submit('clear')}
+            >
+              <Trash2 size={14} />
+              清除密钥
+            </button>
+          )}
+        </div>
+        {restoreFailed ? (
+          <small className="orange" role="alert">
+            本地密钥无法解密，请重新输入并保存或清除密钥。
+          </small>
+        ) : (
+          c.needsKey &&
+          !c.key && <small className="orange">请重新输入密钥后保存。</small>
+        )}
+        <small>
+          {!canRemember
+            ? '当前浏览器环境不支持加密保存，请使用 HTTPS 或 localhost。'
+            : remember
+              ? '本机加密保存，重新打开时自动解密。仅在个人设备上使用。'
+              : remembered
+                ? '保存后将删除本地密钥，当前页面仍可使用。'
+                : '未勾选时，密钥仅在本页有效，刷新后需重新输入。'}
+        </small>
+      </div>
       <small>
-        密钥仅保留在当前页面，刷新后需重新输入。更换地址前请核实服务方。
         {isPages
-          ? '本站由 GitHub Pages 托管，浏览器直连模型。请使用允许跨域访问（CORS）的 HTTPS 服务和限额密钥。'
+          ? '浏览器直连模型，请使用可信且允许跨域访问（CORS）的 HTTPS 服务和限额密钥。'
           : '自托管可配置 LOCAL_MODEL_URL，地址填 local。'}
       </small>
       {msg && <p role="status">{msg}</p>}
       <footer>
-        <button type="button" onClick={test} disabled={busy}>
-          {busy ? '测试中…' : '测试连接'}
+        <button type="button" onClick={() => submit('test')} disabled={busy}>
+          {action === 'test' ? '测试中…' : '测试连接'}
         </button>
         <button
           disabled={
-            !c.model.trim() ||
+            !next.model ||
             busy ||
-            (!c.key && c.base.includes('api.openai.com'))
+            (!next.key && (remember || next.base.includes('api.openai.com')))
           }
           className="primary"
         >
-          保存设置
+          {action === 'save' ? '保存中…' : '保存设置'}
         </button>
       </footer>
     </form>

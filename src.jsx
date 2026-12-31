@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { get, set, delMany } from './storage.js'
+import { loadSettings, saveSettings, forgetKey } from './model-settings.js'
 import {
   LayoutDashboard,
   ChartPie,
@@ -33,7 +34,7 @@ import { Metrics, Table, Analysis, Chart, Drop } from './Dashboard'
 import { Modal, Settings, Review, Upload, ExamForm } from './Forms'
 import './style.css'
 
-function App({ initial }) {
+function App({ initial, initialSettings }) {
   const [db, render] = useState(initial),
     state = useRef(initial),
     [tab, select] = useState(0),
@@ -43,12 +44,12 @@ function App({ initial }) {
     [busy, wait] = useState(false),
     [msg, say] = useState(''),
     timer = useRef(),
-    [key, secret] = useState(''),
+    [settings, setSettings] = useState(initialSettings),
     [row, open] = useState(),
     [progress, report] = useState('')
   const stop = useRef(false)
   const exam = db.exams.find((e) => e.id === db.current)
-  const config = { ...db.config, key }
+  const { config } = settings
   function toast(s) {
     say(s)
     clearTimeout(timer.current)
@@ -146,8 +147,9 @@ function App({ initial }) {
   }
   function configured() {
     return (
-      db.config.ready &&
-      (key || (!config.needsKey && !config.base.includes('api.openai.com')))
+      config.ready &&
+      (config.key ||
+        (!config.needsKey && !config.base.includes('api.openai.com')))
     )
   }
   async function start(group, mode, rule) {
@@ -442,12 +444,35 @@ function App({ initial }) {
         >
           {['setup', 'settings'].includes(modal) && (
             <Settings
-              config={config}
-              save={({ key, ...c }) => {
-                secret(key || '')
-                update({ config: { ...c, ready: true, needsKey: !!key } })
-                show(modal === 'setup' ? 'upload' : '')
-                if (modal !== 'setup') toast('模型设置已保存')
+              settings={settings}
+              save={async (next, remember) => {
+                wait(true)
+                try {
+                  const saved = await saveSettings(next, remember)
+                  setSettings(saved)
+                  show(modal === 'setup' ? 'upload' : '')
+                  if (modal !== 'setup')
+                    toast(
+                      saved.remembered
+                        ? '模型设置已保存，密钥已在本机加密'
+                        : '模型设置已保存',
+                    )
+                } finally {
+                  wait(false)
+                }
+              }}
+              clear={async () => {
+                wait(true)
+                try {
+                  await forgetKey()
+                  stop.current = true
+                  setSettings({
+                    config: { ...config, key: '' },
+                    remembered: false,
+                  })
+                } finally {
+                  wait(false)
+                }
               }}
             />
           )}
@@ -553,9 +578,12 @@ function App({ initial }) {
 }
 async function init() {
   const db = (await get('db')) || seed()
+  const settings = await loadSettings(db.config)
   for (const e of db.exams)
     for (const r of e.rows) if (r.status === '分析中') r.status = '待分析'
-  createRoot(document.getElementById('root')).render(<App initial={db} />)
+  createRoot(document.getElementById('root')).render(
+    <App initial={db} initialSettings={settings} />,
+  )
 }
 init().catch(
   () =>

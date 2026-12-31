@@ -1199,3 +1199,29 @@ footer {
 .notice {
   flex-wrap: wrap;
 }
+.modelForm {
+  gap: 13px;
+  padding-block: 18px;
+}
+.credential {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+}
+.credential .radio {
+  flex: none;
+  min-height: 26px;
+}
+.credential input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.credential .danger {
+  gap: 5px;
+  font-size: 13px;
+}
+.credential .danger svg {
+  width: 15px;
+  height: 15px;
+}
