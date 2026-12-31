@@ -1,0 +1,207 @@
+import { chromium } from 'playwright-core'
+import { spawn } from 'node:child_process'
+import http from 'node:http'
+import assert from 'node:assert/strict'
+import { stats, result } from './data.js'
+import { readFile } from 'node:fs/promises'
+const rows = [0, 90, 105, 120, 135, 150].map((score) => ({
+  score,
+  status: '已完成',
+}))
+assert.deepEqual(
+  stats({ rows: [...rows, { score: 1, status: '待复核' }], max: 150 }).bins,
+  [1, 1, 1, 1, 2],
+)
+assert.equal(stats({ rows: [], max: 100 }).rate, '—')
+assert.equal(result({ score: 110 }, 100).score, null)
+const calls = []
+const stub = http.createServer(async (req, res) => {
+  let data = ''
+  for await (const chunk of req) data += chunk
+  const body = JSON.parse(data)
+  const content = body.messages[0].content
+  calls.push({
+    content,
+    url: req.url,
+    auth: req.headers.authorization,
+    model: body.model,
+  })
+  if (body.model === 'fail') {
+    res.writeHead(401)
+    res.end()
+    return
+  }
+  const score = {
+    name: '测试同学',
+    num: '2027001',
+    score: 86,
+    items: [{ q: '选择题', points: 86, note: '测试说明' }],
+  }
+  res.end(
+    JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: Array.isArray(content)
+              ? '\x60\x60\x60json\n' + JSON.stringify(score) + '\n\x60\x60\x60'
+              : 'OK',
+          },
+        },
+      ],
+    }),
+  )
+})
+await new Promise((resolve) => stub.listen(0, '127.0.0.1', resolve))
+const server = spawn(process.execPath, ['server.js'], {
+  stdio: 'inherit',
+  env: {
+    ...process.env,
+    PORT: '3401',
+    LOCAL_MODEL_URL: 'http://127.0.0.1:' + stub.address().port + '/v1',
+  },
+})
+let browser
+try {
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN || '/usr/bin/chromium',
+    args: ['--no-sandbox'],
+  })
+  const page = await browser.newPage()
+  page.setDefaultTimeout(4500)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('dialog', (d) => d.accept())
+  const text = (s) => page.getByText(s, { exact: true })
+  const click = (s) => text(s).first().click()
+  const dialog = page.locator('dialog')
+  const field = (s) => dialog.getByLabel(s, { exact: true })
+  const file = {
+    name: '考卷.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  }
+  await page.goto('http://localhost:3401')
+  await text('陈思远').waitFor()
+  for (const width of [320, 390, 768, 960, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 850 })
+    assert.equal(
+      await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+      true,
+      'overflow ' + width,
+    )
+  }
+  await page.getByPlaceholder('搜索姓名或学号').fill('林雨桐')
+  assert.equal(await page.locator('.student').count(), 1)
+  await click('考试管理')
+  await click('新建考试')
+  await field('考试名称').fill('期末考试')
+  await field('班级').fill('三班')
+  await click('创建考试')
+  await click('上传考卷')
+  await page.locator('input[type=file]').setInputFiles([file, file])
+  await page.getByRole('checkbox').check()
+  await dialog.locator('select').selectOption('grade')
+  await dialog.locator('textarea').fill('选择题满分100')
+  await dialog.getByRole('button', { name: /开始分析/ }).click()
+  await field('接口地址').fill('local')
+  await field('模型名称').fill('mock')
+  await dialog.locator('input[type=password]').fill('test-secret')
+  await click('测试连接')
+  await dialog.getByText(/连接成功/).waitFor()
+  await click('保存设置')
+  assert.equal(await page.getByRole('checkbox').isChecked(), true)
+  assert.equal(await dialog.locator('select').inputValue(), 'grade')
+  await dialog.getByRole('button', { name: /开始分析/ }).click()
+  await click('测试同学')
+  assert.equal(calls[1].content.length, 3)
+  assert.ok(
+    calls[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,'),
+  )
+  assert.match(calls[1].content[0].text, /选择题满分100/)
+  assert.equal(calls[1].auth, 'Bearer test-secret')
+  assert.equal(calls[1].url, '/v1/chat/completions')
+  assert.equal(await page.locator('.metric strong').first().innerText(), '0份')
+  await dialog.locator('img').waitFor()
+  await page.getByLabel('旋转').click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth))
+  await dialog.getByLabel('得分', { exact: true }).fill('91')
+  await click('使用分题合计 91 分')
+  await click('确认成绩')
+  await dialog.waitFor({ state: 'detached' })
+  await page.reload()
+  await text('测试同学').waitFor()
+  assert.equal(await page.locator('.metric strong').nth(1).innerText(), '91分')
+  await click('成绩分析')
+  await text('平均 91 分').waitFor()
+  const download = page.waitForEvent('download')
+  await click('导出成绩')
+  const csv = await readFile(await (await download).path(), 'utf8')
+  assert.match(csv, /测试同学.*91/)
+  await click('模型设置')
+  assert.equal(await dialog.locator('input[type=password]').inputValue(), '')
+  await field('模型名称').fill('fail')
+  await dialog.locator('input[type=password]').fill('bad')
+  await click('保存设置')
+  await click('上传考卷')
+  await page.locator('input[type=file]').setInputFiles(file)
+  await dialog.getByRole('button', { name: /开始分析/ }).click()
+  await page.locator('.badge.bad').click()
+  await dialog.getByText(/401/).waitFor()
+  await field('姓名').fill('学生乙')
+  await field('学号').fill('2027001')
+  assert.ok(await text('确认成绩').isDisabled())
+  await field('学号').fill('2027002')
+  await dialog.locator('input[type=number]').first().fill('51')
+  await click('确认成绩')
+  assert.equal(await page.locator('.metric strong').nth(1).innerText(), '71分')
+  await click('模型设置')
+  await field('模型名称').fill('mock')
+  await click('保存设置')
+  await click('上传考卷')
+  await page.locator('input[type=file]').setInputFiles([file, file])
+  await dialog.getByRole('button', { name: /开始分析/ }).click()
+  await page
+    .locator('.student .badge')
+    .filter({ hasText: '待复核' })
+    .nth(1)
+    .waitFor()
+  await page.locator('.student').first().click()
+  await field('学号').fill('2027003')
+  await click('确认并复核下一份')
+  await page.waitForFunction(
+    () =>
+      document.querySelector('dialog form label input')?.value === '测试同学' &&
+      document.querySelectorAll('dialog form label input')[1].value ===
+        '2027001',
+  )
+  await field('学号').fill('2027004')
+  await click('确认成绩')
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.locator('.metric strong').nth(1).innerText(),
+    '78.5分',
+  )
+  await click('考试管理')
+  await click('编辑')
+  await click('删除考试')
+  await page
+    .locator('.examRow')
+    .filter({ hasText: '高一数学期中考试' })
+    .waitFor()
+  await page
+    .locator('.examRow')
+    .filter({ hasText: '期末考试' })
+    .waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+  console.log(
+    'OK: responsive layout, exam CRUD, multi-page grading, review, persistent statistics, export, failed requests and manual entry',
+  )
+} finally {
+  await browser?.close()
+  server.kill()
+  stub.close()
+}

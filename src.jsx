@@ -1,0 +1,552 @@
+import React, { useState, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import { get, set, delMany } from 'idb-keyval'
+import {
+  LayoutDashboard,
+  ChartPie,
+  FolderOpen,
+  Settings2,
+  UploadCloud,
+  Download,
+  ChevronDown,
+  Users,
+  CalendarDays,
+  FileText,
+  Plus,
+  Check,
+  PenLine,
+  LoaderCircle,
+  Database,
+} from 'lucide-react'
+import { Brand, Face } from './Art'
+import { stats, seed, uid, modelApi, result, exportCSV, photo } from './data'
+import { Metrics, Table, Analysis, Chart, Drop } from './Dashboard'
+import { Modal, Settings, Review, Upload, ExamForm } from './Forms'
+import './style.css'
+
+function App({ initial }) {
+  const [db, render] = useState(initial),
+    state = useRef(initial),
+    [tab, select] = useState(0),
+    [modal, show] = useState(''),
+    [menu, toggle] = useState(false),
+    [files, setFiles] = useState([]),
+    [busy, wait] = useState(false),
+    [msg, say] = useState(''),
+    timer = useRef(),
+    [key, secret] = useState(''),
+    [row, open] = useState(),
+    [progress, report] = useState('')
+  const stop = useRef(false)
+  const exam = db.exams.find((e) => e.id === db.current)
+  const config = { ...db.config, key }
+  function toast(s) {
+    say(s)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => say(''), 4500)
+  }
+  function update(patch, save = true) {
+    const prev = state.current
+    const next = { ...prev, ...patch }
+    state.current = next
+    render(next)
+    if (save)
+      return set('db', next)
+        .then(() => true)
+        .catch(() => {
+          if (state.current === next) {
+            state.current = prev
+            render(prev)
+          }
+          alert('本地保存失败，请检查浏览器存储空间并导出成绩')
+          return false
+        })
+  }
+  function change(id, fn, save = true) {
+    return update(
+      { exams: state.current.exams.map((e) => (e.id === id ? fn(e) : e)) },
+      save,
+    )
+  }
+  function changeRow(eid, id, patch, save = true) {
+    return change(
+      eid,
+      (e) => ({
+        ...e,
+        rows: e.rows.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      }),
+      save,
+    )
+  }
+  function switchTo(id) {
+    update({ current: id })
+    select(0)
+    toggle(false)
+    show('')
+  }
+  function pick(list = []) {
+    if (progress) return toast('请等待当前分析结束')
+    setFiles(list)
+    show('upload')
+  }
+  function close() {
+    if (!busy) {
+      if (['setup', 'fromUpload'].includes(modal)) {
+        show('upload')
+        return
+      }
+      show('')
+      setFiles([])
+    }
+  }
+  async function run(rows, c = config) {
+    const eid = exam.id
+    stop.current = false
+    for (const [i, r] of rows.entries()) {
+      if (stop.current) break
+      report('正在分析 ' + (i + 1) + ' / ' + rows.length + ' 份考卷')
+      changeRow(eid, r.id, { status: '分析中' }, false)
+      try {
+        const images = await get(r.id)
+        const data = await modelApi({
+          ...c,
+          images,
+          max: exam.max,
+          rule:
+            r.mode === 'grade'
+              ? state.current.exams.find((e) => e.id === eid).rule
+              : '',
+          mode: r.mode,
+        })
+        const graded = result(data, exam.max)
+        await changeRow(eid, r.id, { ...graded, error: '', mode: r.mode })
+      } catch (e) {
+        await changeRow(eid, r.id, {
+          status: r.status === '已完成' ? '已完成' : '分析失败',
+          error: e.message,
+          mode: r.mode,
+        })
+      }
+    }
+    report('')
+    toast(
+      stop.current
+        ? '已停止，剩余考卷可稍后继续分析'
+        : '分析结束，请查看每份考卷的状态并复核成绩',
+    )
+  }
+  function configured() {
+    return (
+      db.config.ready &&
+      (key || (!config.needsKey && !config.base.includes('api.openai.com')))
+    )
+  }
+  async function start(group, mode, rule) {
+    if (group && files.length > 10) return alert('同一份考卷最多合并 10 页')
+    if (mode && !configured()) {
+      show('setup')
+      return
+    }
+    wait(true)
+    const rows = []
+    try {
+      for (const list of group ? [files] : files.map((f) => [f])) {
+        const id = uid(),
+          images = []
+        for (const f of list) images.push(await photo(f))
+        await set(id, images)
+        rows.push({
+          id,
+          file: list[0].name,
+          status: '待分析',
+          mode: mode || 'read',
+          name: '',
+          num: '',
+          score: null,
+          items: [],
+        })
+      }
+      if (
+        !(await change(exam.id, (e) => ({
+          ...e,
+          rule,
+          rows: [...rows, ...e.rows],
+        })))
+      ) {
+        await delMany(rows.map((r) => r.id))
+        return
+      }
+      show('')
+      setFiles([])
+      select(0)
+      if (mode) run(rows)
+      else toast('已导入，可点击详情手动录分')
+    } catch (e) {
+      await delMany(rows.map((r) => r.id))
+      alert('导入失败：' + e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  function review(r) {
+    if (
+      r.status === '分析中' ||
+      (progress && ['待分析', '分析失败'].includes(r.status))
+    )
+      return toast('正在处理，请稍后查看')
+    open(r)
+    show('review')
+  }
+  const pending =
+    exam?.rows.filter((r) => ['待分析', '分析失败'].includes(r.status)) || []
+  function retry(rows) {
+    if (progress) return alert('请等待当前分析完成')
+    if (!configured()) {
+      show('settings')
+      return
+    }
+    if (rows.some((r) => r.mode === 'grade') && !exam.rule?.trim())
+      return alert('请先在考试管理中编辑本场考试，填写参考答案与评分标准')
+    if (
+      confirm(
+        '将 ' +
+          rows.length +
+          ' 份考卷发送至 ' +
+          config.base +
+          ' 进行分析？现有评分结果会被替换。',
+      )
+    ) {
+      close()
+      run(rows)
+    }
+  }
+  function edit(e) {
+    if (progress) return toast('分析期间暂不能修改考试')
+    update({ current: e.id })
+    show('edit')
+  }
+  return (
+    <div onClick={() => toggle(false)}>
+      <header>
+        <div className="wrap header">
+          <button className="plain logo" onClick={() => select(0)}>
+            <Brand />
+            阅卷台
+          </button>
+          <nav>
+            {['阅卷工作台', '成绩分析', '考试管理'].map((t, i) => {
+              const Icon = [LayoutDashboard, ChartPie, FolderOpen][i]
+              return (
+                <button
+                  key={t}
+                  className={'plain ' + (i === tab ? 'chosen' : '')}
+                  onClick={() => select(i)}
+                >
+                  <Icon size={18} />
+                  {t}
+                </button>
+              )
+            })}
+          </nav>
+          <div className="row right">
+            <button className="plain" onClick={() => show('settings')}>
+              <Settings2 size={19} />
+              模型设置
+            </button>
+            <button
+              aria-label="本地数据"
+              className="plain face"
+              onClick={() => show('info')}
+            >
+              <Face />
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className="wrap">
+        {tab === 2 || !exam ? (
+          <>
+            <div className="between intro">
+              <h1>考试管理</h1>
+              <button className="primary" onClick={() => show('new')}>
+                <Plus />
+                新建考试
+              </button>
+            </div>
+            <section className="panel pad">
+              {!db.exams.length && <p>新建考试后，上传第一份考卷。</p>}
+              {db.exams.map((e) => (
+                <div className="between examRow" key={e.id}>
+                  <button className="plain" onClick={() => switchTo(e.id)}>
+                    <FileText />
+                    <div>
+                      <b>
+                        {e.title} {e.demo ? '（示例）' : ''}
+                      </b>
+                      <p>
+                        {e.cls} · {e.date} · {stats(e).n}/{e.rows.length}{' '}
+                        份已完成
+                      </p>
+                    </div>
+                  </button>
+                  <button onClick={() => edit(e)}>
+                    <PenLine size={16} />
+                    编辑
+                  </button>
+                </div>
+              ))}
+            </section>
+          </>
+        ) : (
+          <>
+            <section className="between intro">
+              <div className="relative">
+                <div className="row">
+                  <button
+                    className="plain title"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(!menu)
+                    }}
+                  >
+                    <h1>{exam.title}</h1>
+                    <ChevronDown size={22} />
+                  </button>
+                  {exam.demo && <span className="demo">示例数据</span>}
+                </div>
+                <div className="meta">
+                  <span>
+                    <Users />
+                    {exam.cls}
+                  </span>
+                  <span>
+                    <CalendarDays />
+                    {exam.date}
+                  </span>
+                  <span>
+                    <FileText />
+                    满分 {exam.max} 分
+                  </span>
+                </div>
+                {menu && (
+                  <div className="panel menu">
+                    {db.exams.map((e) => (
+                      <button key={e.id} onClick={() => switchTo(e.id)}>
+                        {e.title} · {e.cls}
+                        {exam === e && <Check size={16} />}
+                      </button>
+                    ))}
+                    <button className="orange" onClick={() => show('new')}>
+                      <Plus size={17} />
+                      新建考试
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="row actions">
+                <button
+                  disabled={!exam.rows.length}
+                  onClick={() => exportCSV(exam)}
+                >
+                  <Download />
+                  导出成绩
+                </button>
+                <button className="primary" onClick={() => pick()}>
+                  <UploadCloud />
+                  上传考卷
+                </button>
+              </div>
+            </section>
+            <Metrics exam={exam} />
+            {progress ? (
+              <div className="notice">
+                <LoaderCircle className="spin" size={18} />
+                {progress}，请勿刷新页面
+                <button
+                  className="plain orange"
+                  onClick={() => {
+                    stop.current = true
+                    report('本份分析结束后停止')
+                  }}
+                >
+                  停止批量分析
+                </button>
+              </div>
+            ) : (
+              pending.length > 0 && (
+                <div className="notice">
+                  有 {pending.length} 份考卷尚未分析成功
+                  <button
+                    className="plain orange"
+                    onClick={() => retry(pending)}
+                  >
+                    批量分析
+                  </button>
+                </div>
+              )
+            )}
+            {tab === 0 ? (
+              <div className="layout">
+                <Table
+                  key={exam.id + ':' + exam.rows.length}
+                  exam={exam}
+                  onOpen={review}
+                />
+                <aside className="stack">
+                  <Chart exam={exam} />
+                  <section className="panel upload">
+                    <h3>
+                      <UploadCloud size={20} />
+                      快速上传
+                    </h3>
+                    <Drop pick={pick} />
+                  </section>
+                </aside>
+              </div>
+            ) : (
+              <Analysis exam={exam} onOpen={review} />
+            )}
+          </>
+        )}
+      </main>
+      {msg && (
+        <div className="toast" role="status">
+          {msg}
+        </div>
+      )}
+      {modal && (
+        <Modal
+          title={
+            {
+              settings: '模型设置',
+              setup: '分析前请设置模型',
+              new: '新建考试',
+              fromUpload: '新建考试',
+              edit: '编辑考试',
+              review: '考卷详情与复核',
+              upload: '上传考卷',
+              info: '本地数据',
+            }[modal]
+          }
+          close={close}
+          wide={modal === 'review' && row.file}
+        >
+          {['setup', 'settings'].includes(modal) && (
+            <Settings
+              config={config}
+              save={({ key, ...c }) => {
+                secret(key || '')
+                update({ config: { ...c, ready: true, needsKey: !!key } })
+                show(modal === 'setup' ? 'upload' : '')
+                if (modal !== 'setup') toast('模型设置已保存')
+              }}
+            />
+          )}
+          {['new', 'edit', 'fromUpload'].includes(modal) && (
+            <ExamForm
+              exam={modal === 'edit' ? exam : null}
+              save={(obj) => {
+                if (modal === 'edit')
+                  change(obj.id, (prev) => ({ ...obj, rows: prev.rows }))
+                else {
+                  update({ exams: [obj, ...db.exams], current: obj.id })
+                  select(0)
+                }
+                show(modal === 'fromUpload' ? 'upload' : '')
+              }}
+              remove={async () => {
+                if (progress) return alert('请等待分析结束')
+                if (!confirm('删除本次考试及全部成绩和照片？此操作无法撤销。'))
+                  return
+                const exams = db.exams.filter((e) => e !== exam)
+                if (!(await update({ exams, current: exams[0]?.id }))) return
+                close()
+                await delMany(exam.rows.map((r) => r.id))
+              }}
+            />
+          )}
+          {['upload', 'setup', 'fromUpload'].includes(modal) && (
+            <div hidden={modal !== 'upload'}>
+              <Upload
+                config={config}
+                files={files}
+                setFiles={setFiles}
+                exam={exam}
+                create={() => show('fromUpload')}
+                busy={busy || !!progress}
+                start={start}
+              />
+            </div>
+          )}
+          {modal === 'review' && (
+            <Review
+              key={row.id}
+              row={row}
+              exam={exam}
+              analyze={(mode) => retry([{ ...row, mode }])}
+              save={async (r, next) => {
+                if (!(await changeRow(exam.id, r.id, r))) return
+                if (next) {
+                  review(
+                    exam.rows.find(
+                      (t) => t.id !== r.id && t.status === '待复核',
+                    ),
+                  )
+                  return
+                }
+                close()
+                toast('成绩已确认，统计已更新')
+              }}
+              remove={async () => {
+                if (confirm('确定删除该考卷及其成绩？')) {
+                  if (
+                    !(await change(exam.id, (e) => ({
+                      ...e,
+                      rows: e.rows.filter((r) => r.id !== row.id),
+                    })))
+                  )
+                    return
+                  close()
+                  await delMany([row.id])
+                }
+              }}
+            />
+          )}
+          {modal === 'info' && (
+            <div className="body">
+              <h3>
+                <Database size={18} />
+                {db.exams.length} 场考试
+              </h3>
+              <p>
+                照片、成绩与模型地址保存在当前浏览器中，不会跨设备同步。清除网站数据将移除这些记录，请及时导出成绩。
+              </p>
+              <p>
+                分析时，服务器会将考卷与评分说明转发至你选择的模型服务。请使用可信服务并遵守学校的数据保护要求。
+              </p>
+              <button
+                onClick={() => {
+                  select(2)
+                  close()
+                }}
+              >
+                管理考试与数据
+              </button>
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
+  )
+}
+async function init() {
+  const db = (await get('db')) || seed()
+  for (const e of db.exams)
+    for (const r of e.rows) if (r.status === '分析中') r.status = '待分析'
+  createRoot(document.getElementById('root')).render(<App initial={db} />)
+}
+init().catch(
+  () =>
+    (document.getElementById('root').textContent =
+      '无法打开本地数据库，请允许浏览器存储后重试。'),
+)
