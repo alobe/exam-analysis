@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { get, set, delMany } from 'idb-keyval'
+import { get, set, delMany } from './storage.js'
 import {
   LayoutDashboard,
   ChartPie,
@@ -19,7 +19,16 @@ import {
   Database,
 } from 'lucide-react'
 import { Brand, Face } from './Art'
-import { stats, seed, uid, modelApi, result, exportCSV, photo } from './data'
+import {
+  isPages,
+  stats,
+  seed,
+  uid,
+  modelApi,
+  result,
+  exportCSV,
+  photo,
+} from './data'
 import { Metrics, Table, Analysis, Chart, Drop } from './Dashboard'
 import { Modal, Settings, Review, Upload, ExamForm } from './Forms'
 import './style.css'
@@ -522,7 +531,10 @@ function App({ initial }) {
                 照片、成绩与模型地址保存在当前浏览器中，不会跨设备同步。清除网站数据将移除这些记录，请及时导出成绩。
               </p>
               <p>
-                分析时，服务器会将考卷与评分说明转发至你选择的模型服务。请使用可信服务并遵守学校的数据保护要求。
+                {isPages
+                  ? '分析时，浏览器将考卷与评分说明直接发送至你选择的模型服务。'
+                  : '分析时，服务器会将考卷与评分说明转发至你选择的模型服务。'}
+                请使用可信服务并遵守学校的数据保护要求。
               </p>
               <button
                 onClick={() => {

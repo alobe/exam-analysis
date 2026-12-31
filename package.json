@@ -6,7 +6,9 @@
   "scripts": {
     "test": "node test.js",
     "start": "node server.js",
-    "build": "vite build"
+    "build": "vite build",
+    "build:pages": "vite build --mode pages --base ./ --outDir dist-pages",
+    "test:pages": "node pages-test.js"
   },
   "keywords": [],
   "author": "",

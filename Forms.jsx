@@ -13,8 +13,8 @@ import {
   Check,
   LoaderCircle,
 } from 'lucide-react'
-import { get } from 'idb-keyval'
-import { modelApi, uid, round } from './data'
+import { get } from './storage.js'
+import { isPages, modelApi, uid, round } from './data'
 import { Drop } from './Dashboard'
 export function Modal({ title, close, children, wide }) {
   const ref = useRef()
@@ -87,7 +87,7 @@ export function Settings({ config, save }) {
         接口地址
         <input
           required
-          pattern="https://.+|local"
+          pattern={isPages ? 'https://.+' : 'https://.+|local'}
           {...bind('base')}
           placeholder="https://api.openai.com/v1"
         />
@@ -120,8 +120,10 @@ export function Settings({ config, save }) {
         </div>
       </label>
       <small>
-        密钥仅保留在当前页面，刷新后需重新输入。更换地址前请核实服务方。自托管可配置
-        LOCAL_MODEL_URL，地址填 local。
+        密钥仅保留在当前页面，刷新后需重新输入。更换地址前请核实服务方。
+        {isPages
+          ? '本站由 GitHub Pages 托管，浏览器直连模型。请使用允许跨域访问（CORS）的 HTTPS 服务和限额密钥。'
+          : '自托管可配置 LOCAL_MODEL_URL，地址填 local。'}
       </small>
       {msg && <p role="status">{msg}</p>}
       <footer>

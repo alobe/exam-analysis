@@ -1,3 +1,5 @@
+import { directModel } from './model.js'
+export const isPages = import.meta.env?.MODE === 'pages'
 export const uid = () =>
   crypto.randomUUID?.() ??
   Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
@@ -68,13 +70,11 @@ export function result(data, max) {
   const number = (v) =>
     str(v) && Number.isFinite(+v) && +v >= 0 && +v <= max ? round(+v) : null
   const items = Array.isArray(data.items)
-    ? data.items
-        .slice(0, 300)
-        .map((i) => ({
-          q: str(i?.q),
-          points: number(i?.points),
-          note: str(i?.note),
-        }))
+    ? data.items.slice(0, 300).map((i) => ({
+        q: str(i?.q),
+        points: number(i?.points),
+        note: str(i?.note),
+      }))
     : []
   return {
     name: str(data.name),
@@ -86,6 +86,7 @@ export function result(data, max) {
   }
 }
 export async function modelApi(payload) {
+  if (isPages) return directModel(payload)
   const res = await fetch('/api/model', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
