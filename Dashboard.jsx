@@ -285,7 +285,7 @@ export function Table({ exam, onOpen, preferences, onPreference }) {
     </section>
   )
 }
-export function Analysis({ exam, edit, preferences, onPreference }) {
+export function Analysis({ exam, edit, preferences, onPreference, scan }) {
   const { n, low, pass } = stats(exam)
   return (
     <div className="layout analysis-layout">
@@ -293,6 +293,7 @@ export function Analysis({ exam, edit, preferences, onPreference }) {
         exam={exam}
         n={n}
         edit={edit}
+        scan={scan}
         preferences={preferences}
         onPreference={onPreference}
       />

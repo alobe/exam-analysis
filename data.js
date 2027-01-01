@@ -4,7 +4,6 @@ import {
   formatRate,
   questionLabel,
   fullLabel,
-  parsePath,
   pathText,
 } from './questions.js'
 import { directModel } from './model.js'
@@ -49,60 +48,12 @@ export function stats({ rows, max }) {
     pass,
   }
 }
-export function result(data, max) {
-  const str = (v) =>
-    ['number', 'string'].includes(typeof v)
-      ? String(v).trim().slice(0, 2000)
-      : ''
-  const number = (v) =>
-    str(v) && Number.isFinite(+v) && +v >= 0 && +v <= max ? round(+v) : null
-  const items = []
-  function collect(list, parent = [], inheritedType = '', depth = 0) {
-    if (!Array.isArray(list) || depth > 12) return
-    for (const i of list) {
-      if (items.length >= 300) break
-      if (!i || typeof i !== 'object') continue
-      const children = [i.children, i.items, i.questions].find(
-        (v) => Array.isArray(v) && v.length,
-      )
-      const q = str(i.q ?? i.number ?? i.title)
-      const type = str(i.type).slice(0, 40) || inheritedType
-      const source = i.path ?? [i.section, i.group, i.parent].filter(Boolean)
-      const path = parsePath(source)
-        .slice(0, 12)
-        .map((x) => x.slice(0, 120))
-      const location = path.length ? path : parent
-      if (children) {
-        collect(children, q ? [...location, q] : location, type, depth + 1)
-        continue
-      }
-      items.push({
-        path: location,
-        q,
-        type,
-        points: number(i.points),
-        max: number(i.max ?? i.maxPoints ?? i.fullScore ?? i.max_score) || null,
-        note: str(i.note),
-        ...(i.summary === true || i.kind === 'subtotal'
-          ? { summary: true }
-          : {}),
-      })
-    }
-  }
-  collect(data.items ?? data.questions)
-  return {
-    name: str(data.name),
-    num: str(data.num),
-    score: number(data.score),
-    items,
-    note: str(data.note),
-    status: '待复核',
-  }
-}
-export async function modelApi(payload) {
-  if (isPages) return directModel(payload)
+export { studentPaper as result } from './paper.js'
+export async function modelApi(payload, signal) {
+  if (isPages) return directModel(payload, signal)
   const res = await fetch('/api/model', {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })

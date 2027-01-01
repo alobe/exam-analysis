@@ -206,8 +206,6 @@ button.question-line:hover:not(:disabled),
 .point-list {
   max-height: 50dvh;
   overflow-y: auto;
-  display: grid;
-  gap: 8px;
   scroll-padding-block: 10px;
 }
 .review-items {
@@ -583,7 +581,7 @@ dialog:has(.point-settings) {
   .point-settings .field-head span:first-child {
     display: none;
   }
-  .point-settings .point-list {
+  .point-settings .point-inputs {
     gap: 0;
   }
   .point-controls {
@@ -615,7 +613,9 @@ dialog:has(.point-settings) {
     padding-inline: 10px;
   }
 }
-fieldset.point-list {
+fieldset.point-inputs {
+  display: grid;
+  gap: 8px;
   padding: 0;
   margin: 0;
   border: none;

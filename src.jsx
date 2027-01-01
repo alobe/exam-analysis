@@ -27,6 +27,7 @@ import {
   PenLine,
   LoaderCircle,
   Database,
+  ScanLine,
 } from 'lucide-react'
 import { Brand, Face } from './Art'
 import {
@@ -40,12 +41,14 @@ import {
   photo,
 } from './data'
 import { Metrics, Table, Analysis, Chart, Drop } from './Dashboard'
-import { Modal, Settings, Review, Upload, ExamForm } from './Forms'
+import { Modal, Settings, Review, Upload, ExamForm, PaperViewer } from './Forms'
 import { PointSettings } from './QuestionPanel'
 import { confirmRow, questionGuide, applyQuestions } from './questions'
 import { upgradeDemo } from './demo'
+import { scanPaper } from './paper'
 import './style.css'
 import './questions.css'
+import './scan.css'
 
 function App({ initial, initialSettings }) {
   const [db, render] = useState(initial),
@@ -54,6 +57,10 @@ function App({ initial, initialSettings }) {
     [modal, show] = useState(''),
     [menu, toggle] = useState(false),
     [files, setFiles] = useState([]),
+    [outline, setOutline] = useState(false),
+    [scan, setScan] = useState(null),
+    [scanError, scanMessage] = useState(''),
+    scanning = useRef(null),
     [busy, wait] = useState(false),
     [msg, say] = useState(''),
     timer = useRef(),
@@ -73,6 +80,7 @@ function App({ initial, initialSettings }) {
     return change(exam.id, (e) => ({ ...e, preferences }), !stored)
   }
   function editPoints(id) {
+    setScan(null)
     focusQuestion(id)
     show('points')
   }
@@ -123,18 +131,26 @@ function App({ initial, initialSettings }) {
     toggle(false)
     show('')
   }
-  function pick(list = []) {
+  function pick(list = [], onlyStructure = false) {
     if (progress) return toast('请等待当前分析结束')
     setFiles(list)
+    setOutline(onlyStructure)
+    setScan(null)
+    scanMessage('')
     show('upload')
   }
   function close() {
+    if (scanning.current) {
+      scanning.current.abort()
+      return
+    }
     if (!busy) {
       if (['setup', 'fromUpload'].includes(modal)) {
         show('upload')
         return
       }
       show('')
+      setScan(null)
       setFiles([])
     }
   }
@@ -151,12 +167,12 @@ function App({ initial, initialSettings }) {
         const data = await modelApi({
           ...c,
           images,
-          max: exam.max,
+          max: currentExam.max,
           questions: questionGuide(currentExam),
           rule: r.mode === 'grade' ? currentExam.rule : '',
           mode: r.mode,
         })
-        const graded = result(data, exam.max)
+        const graded = result(data, currentExam.max)
         await changeRow(eid, r.id, { ...graded, error: '', mode: r.mode })
       } catch (e) {
         await changeRow(eid, r.id, {
@@ -179,6 +195,91 @@ function App({ initial, initialSettings }) {
       (config.key ||
         (!config.needsKey && !config.base.includes('api.openai.com')))
     )
+  }
+  function previewPaper(raw, images, fromReview = null) {
+    const paper = scanPaper(raw)
+    const newExam = exam.demo
+      ? {
+          id: uid(),
+          title: paper.title || '新考试',
+          cls: '',
+          date: new Date().toLocaleDateString('sv-SE'),
+          max: paper.paperMax || 100,
+          rows: [],
+        }
+      : null
+    setScan({ paper, images, newExam, fromReview })
+    focusQuestion(undefined)
+    show('points')
+  }
+  async function recognize() {
+    if (busy || scanning.current || !files.length) return
+    if (!configured()) return show('setup')
+    if (files.length > 10) return scanMessage('一份试卷最多上传 10 页。')
+    const controller = new AbortController()
+    scanning.current = controller
+    const { signal } = controller
+    wait(true)
+    scanMessage('')
+    const deadline = setTimeout(
+      () => controller.abort(new DOMException('模型请求超时', 'TimeoutError')),
+      120000,
+    )
+    try {
+      const images = []
+      for (const file of files) {
+        signal.throwIfAborted()
+        images.push(await photo(file))
+      }
+      signal.throwIfAborted()
+      const raw = await modelApi(
+        { ...config, mode: 'structure', images },
+        signal,
+      )
+      signal.throwIfAborted()
+      previewPaper(raw, images)
+    } catch (error) {
+      if (signal.aborted)
+        scanMessage(
+          signal.reason?.name === 'TimeoutError'
+            ? '模型请求超时，请稍后重试。'
+            : '已取消识别，照片仍可重新选择。',
+        )
+      else scanMessage(error.message || '识别失败，请重试。')
+    } finally {
+      clearTimeout(deadline)
+      scanning.current = null
+      wait(false)
+    }
+  }
+  async function savePoints(questions, { sections, max, title, cls }) {
+    wait(true)
+    try {
+      const target =
+        scan?.newExam || state.current.exams.find((e) => e.id === exam.id)
+      const revised = applyQuestions(
+        { ...target, max, title, cls },
+        questions,
+        sections,
+      )
+      const exams = scan?.newExam
+        ? [revised, ...state.current.exams]
+        : state.current.exams.map((e) => (e.id === target.id ? revised : e))
+      if (await update({ exams, current: target.id, tab: 1 })) {
+        setScan(null)
+        setFiles([])
+        show('')
+        toast(
+          scan?.fromReview
+            ? '结构已保存，原考卷保留为待复核'
+            : scan
+              ? '已保存试卷结构，可继续上传学生考卷'
+              : '题目结构与分值已保存，统计已更新',
+        )
+      }
+    } finally {
+      wait(false)
+    }
   }
   async function start(group, mode, rule, analyze = true) {
     if (group && files.length > 10) return alert('同一份考卷最多合并 10 页')
@@ -445,6 +546,13 @@ function App({ initial, initialSettings }) {
                       快速上传
                     </h3>
                     <Drop pick={pick} />
+                    <button
+                      className="plain scan-link"
+                      onClick={() => pick([], true)}
+                    >
+                      <ScanLine />
+                      从试卷识别结构与分值
+                    </button>
                   </section>
                 </aside>
               </div>
@@ -453,6 +561,7 @@ function App({ initial, initialSettings }) {
                 key={exam.id}
                 exam={exam}
                 edit={editPoints}
+                scan={() => pick([], true)}
                 preferences={preferences}
                 onPreference={onPreference}
               />
@@ -477,31 +586,32 @@ function App({ initial, initialSettings }) {
               review: '考卷详情与复核',
               upload: '上传考卷',
               info: '本地数据',
-              points: '题目结构与分值',
+              points: scan ? '核对识别结果' : '题目结构与分值',
             }[modal]
           }
           close={close}
-          wide={modal === 'review' && row.file}
+          wide={
+            (modal === 'review' && row.file) || (modal === 'points' && !!scan)
+          }
         >
           {modal === 'points' && (
-            <PointSettings
-              exam={exam}
-              focusId={focusId}
-              busy={busy}
-              save={async (questions) => {
-                wait(true)
-                try {
-                  if (
-                    await change(exam.id, (e) => applyQuestions(e, questions))
-                  ) {
-                    show('')
-                    toast('题目结构与分值已保存，统计已更新')
-                  }
-                } finally {
-                  wait(false)
-                }
-              }}
-            />
+            <div className={scan ? 'scan-review' : ''}>
+              {scan && <PaperViewer images={scan.images} collapsible />}
+              <PointSettings
+                exam={scan?.newExam || exam}
+                focusId={focusId}
+                scan={scan?.paper}
+                creating={!!scan?.newExam}
+                fromReview={!!scan?.fromReview}
+                back={() => {
+                  setScan(null)
+                  if (scan.fromReview) review(scan.fromReview)
+                  else show('upload')
+                }}
+                busy={busy}
+                save={savePoints}
+              />
+            </div>
           )}
           {['setup', 'settings'].includes(modal) && (
             <Settings
@@ -580,7 +690,18 @@ function App({ initial, initialSettings }) {
                 onPreference={onPreference}
                 config={config}
                 files={files}
-                setFiles={setFiles}
+                outline={outline}
+                setOutline={(v) => {
+                  setOutline(v)
+                  scanMessage('')
+                }}
+                recognize={recognize}
+                stopScan={() => scanning.current?.abort()}
+                scanError={scanError}
+                setFiles={(list) => {
+                  setFiles(list)
+                  scanMessage('')
+                }}
                 exam={exam}
                 create={() => show('fromUpload')}
                 busy={busy || !!progress}
@@ -594,8 +715,18 @@ function App({ initial, initialSettings }) {
               row={row}
               exam={exam}
               analyze={(mode) => retry([{ ...row, mode }])}
-              save={async (r, next) => {
-                if (!(await change(exam.id, (e) => confirmRow(e, r)))) return
+              previewStructure={(draft, images) => {
+                try {
+                  previewPaper(draft, images, draft)
+                } catch (error) {
+                  alert(error.message)
+                }
+              }}
+              save={async (r, next, max) => {
+                if (
+                  !(await change(exam.id, (e) => confirmRow({ ...e, max }, r)))
+                )
+                  return
                 if (next) {
                   review(
                     exam.rows.find(

@@ -82,7 +82,7 @@ async function call({
           try {
             if (res.statusCode !== 200)
               fail(requestError(res.statusCode, reasoning_effort))
-            resolve(parseResponse(raw, test))
+            resolve(parseResponse(raw, test, mode))
           } catch (e) {
             reject(e)
           }

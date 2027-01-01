@@ -90,6 +90,19 @@ export function parentIds(items) {
   return parents
 }
 
+// A printed section total is a cross-check, never another earned score.
+// It must not be split equally among unmarked children.
+export function sectionMarks(items, saved = [], observed = []) {
+  const branches = parentIds(items)
+  const marks = new Map()
+  for (const { path, max } of [...saved, ...observed]) {
+    const id = pathKey(path)
+    if (branches.has(id) && max > 0 && !marks.has(id))
+      marks.set(id, { path, max })
+  }
+  return [...marks.values()]
+}
+
 export function structureError(items) {
   const ids = new Set()
   const parents = parentIds(items)
@@ -219,7 +232,7 @@ export function formatRate(rate) {
 
 // Roll up actual and possible points, never average percentages. The denominator
 // is specific to each scored leaf because some papers may be missing a score.
-export function groupedQuestions(entries, view, sort = 0) {
+export function groupedQuestions(entries, view, sort = 0, sections = []) {
   const root = []
   const groups = new Map()
   for (const entry of entries) {
@@ -272,6 +285,16 @@ export function groupedQuestions(entries, view, sort = 0) {
     if (group.max != null) group.max /= 100
     group.total /= 100
     group.possible /= 100
+  }
+  for (const section of sections) {
+    const group = groups.get('path:' + pathKey(section.path))
+    if (!group) continue
+    group.printed = section.max
+    if (group.max == null) group.max = section.max
+    else if (section.max !== group.max) {
+      group.incomplete = true
+      group.rate = null
+    }
   }
   if (sort) {
     const byRate = (a, b) =>
@@ -326,7 +349,7 @@ export function reviewItems(row, guide) {
 
 // Apply address edits to every matching record atomically. Do not change earned
 // scores, notes, or student totals when renaming or moving a question.
-export function applyQuestions(exam, edits) {
+export function applyQuestions(exam, edits, sections = exam.sections) {
   const questions = edits.map(({ q, path, type, max }) => ({
     ...address({ q, path }),
     type,
@@ -336,6 +359,7 @@ export function applyQuestions(exam, edits) {
   return {
     ...exam,
     questions,
+    sections: sectionMarks(questions, sections),
     rows: exam.rows.map((row) => ({
       ...row,
       items: row.items.map((item) => {
@@ -367,6 +391,7 @@ export function confirmRow(exam, row) {
   return {
     ...exam,
     questions: [...definitions.values()],
+    sections: sectionMarks(definitions.values(), exam.sections, row.sections),
     rows: exam.rows.map((r) => (r.id === row.id ? row : r)),
   }
 }

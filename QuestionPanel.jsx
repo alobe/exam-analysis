@@ -14,6 +14,7 @@ import {
   Inbox,
   Info,
   Download,
+  ScanLine,
 } from 'lucide-react'
 import {
   questionKey,
@@ -27,7 +28,10 @@ import {
   fullLabel,
   groupedQuestions,
   structureError,
+  sectionMarks,
 } from './questions'
+import { prepareQuestions } from './paper'
+import { PaperSummary, SectionMarks } from './PaperSummary'
 import { round, exportRates, uid } from './data'
 
 function QuestionRow({ entry, n, edit, depth, showPath }) {
@@ -170,7 +174,14 @@ function flatten(nodes) {
   )
 }
 
-export function QuestionPanel({ exam, n, edit, preferences, onPreference }) {
+export function QuestionPanel({
+  exam,
+  n,
+  edit,
+  preferences,
+  onPreference,
+  scan,
+}) {
   const questions = useMemo(
     () => questionStats(exam),
     [exam.questions, exam.rows, exam.max],
@@ -184,7 +195,12 @@ export function QuestionPanel({ exam, n, edit, preferences, onPreference }) {
   const visible = questions.filter(
     (t) => !filter || (t.type || '未分类') === filter,
   )
-  const { root, groups } = groupedQuestions(visible, view, sort)
+  const { root, groups } = groupedQuestions(
+    visible,
+    view,
+    sort,
+    filter ? [] : exam.sections,
+  )
   const folded = new Set(preferences.foldedGroups || [])
   const anyFolded = [...groups.keys()].some((id) => folded.has(id))
   function fold(ids, closed) {
@@ -248,6 +264,10 @@ export function QuestionPanel({ exam, n, edit, preferences, onPreference }) {
               ))}
             </select>
           </label>
+          <button className="point-action auto-detect" onClick={scan}>
+            <ScanLine size={16} />
+            识别试卷
+          </button>
           <button
             className="point-action"
             title="编辑大题、小题、题型与满分"
@@ -349,9 +369,9 @@ export function QuestionPanel({ exam, n, edit, preferences, onPreference }) {
       ) : (
         <div className="empty">
           <Inbox />
-          暂无小题得分记录
-          <button className="plain orange" onClick={() => edit()}>
-            设置本次考试的题目结构与分值
+          上传一份试卷，自动识别大题、小题、题型和分值
+          <button className="plain orange" onClick={scan}>
+            上传试卷识别结构
           </button>
         </div>
       )}
@@ -390,17 +410,29 @@ export function QuestionSuggestions({ items }) {
   )
 }
 
-export function PointSettings({ exam, save, focusId, busy }) {
-  const [items, setItems] = useState(() =>
-    questionStats(exam).map(({ id, path, q, type, max, high, conflict }) => ({
-      id,
-      path: pathText(path),
-      q,
-      type,
-      max: conflict ? '' : (max ?? ''),
-      high,
-    })),
+export function PointSettings({
+  exam,
+  save,
+  focusId,
+  busy,
+  scan,
+  creating,
+  fromReview,
+  back,
+}) {
+  const [items, setItems] = useState(() => prepareQuestions(exam, scan))
+  const [sections, setSections] = useState(() =>
+    sectionMarks(items, exam.sections, scan?.sections),
   )
+  const [title, setTitle] = useState(exam.title)
+  const [cls, setClass] = useState(exam.cls)
+  const fixedMax = exam.rows.some((r) => r.status === '已完成')
+  const [limit, setLimit] = useState(() =>
+    !fixedMax && !exam.questions?.length && scan?.paperMax
+      ? scan.paperMax
+      : exam.max,
+  )
+  const hasExisting = !!scan && items.some((t) => !t.scanned)
   const [existing] = useState(
     () => new Set(exam.rows.flatMap((r) => r.items.map(questionId))),
   )
@@ -432,6 +464,14 @@ export function PointSettings({ exam, save, focusId, busy }) {
       return { ...t, path: pathText(path) }
     })
     setItems(updated)
+    setSections(
+      sections.map((section) => {
+        const path = [...section.path]
+        if (pathKey(path.slice(0, depth)) !== id) return section
+        path[depth - 1] = name.trim()
+        return { ...section, path }
+      }),
+    )
     setRename(null)
     say('')
   }
@@ -490,16 +530,100 @@ export function PointSettings({ exam, save, focusId, busy }) {
     }))
     const problem = structureError(questions)
     if (problem) return say(problem)
-    if (questions.some((t) => !t.max && !existing.has(t.id)))
+    if (scan && !questions.length) return say('请至少保留一个计分项。')
+    if (!scan && items.some((t) => !t.max && !existing.has(t.id) && !t.saved))
       return say('请填写新增小题的满分。')
-    save(questions)
+    if (!title.trim() || !cls.trim()) return say('请填写考试名称和班级。')
+    save(questions, {
+      sections: sections.map((s) => ({ ...s, max: +s.max || null })),
+      max: +limit,
+      title: title.trim(),
+      cls: cls.trim(),
+    })
   }
   return (
     <form onSubmit={submit} className="point-settings">
-      <small>
-        每行填写一个计分项。大题可留空，多级用「/」分隔，如「二、阅读 /
-        材料甲」。题型可自填。修改题号或归属会同步更新本场考卷，保留学生得分。
-      </small>
+      {scan ? (
+        <>
+          <PaperSummary paper={scan} exam={exam} />
+          <div className="target-exam">
+            {creating ? (
+              <>
+                <label>
+                  考试名称
+                  <input
+                    required
+                    maxLength={48}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                </label>
+                <label>
+                  班级
+                  <input
+                    required
+                    maxLength={48}
+                    placeholder="请输入班级"
+                    value={cls}
+                    onChange={(e) => setClass(e.target.value)}
+                  />
+                </label>
+              </>
+            ) : (
+              <span>
+                <small>应用到本场考试</small>
+                <b>
+                  {title} · {cls}
+                </b>
+              </span>
+            )}
+            <label>
+              试卷满分
+              <input
+                type="number"
+                inputMode="decimal"
+                min={1}
+                max={10000}
+                step=".01"
+                required
+                value={limit}
+                disabled={fixedMax}
+                onChange={(e) => setLimit(e.target.value)}
+              />
+            </label>
+          </div>
+          {!fixedMax && !!scan.paperMax && +limit !== scan.paperMax && (
+            <button
+              type="button"
+              className="plain orange apply-max"
+              onClick={() => setLimit(scan.paperMax)}
+            >
+              使用卷面满分 {scan.paperMax} 分
+            </button>
+          )}
+          <small>
+            {creating
+              ? '确认后新建正式考试，示例数据保持不变。'
+              : hasExisting
+                ? '新题将加入本场考试，原有题目和得分保留。冲突时默认沿用本场设置。'
+                : '核对题目结构后，后续阅卷将自动使用本场设置。'}
+            {fromReview && '原卷仍保留为待复核，本次仅保存结构。'}
+            无法确认的小题满分可留空。
+          </small>
+        </>
+      ) : (
+        <small>
+          每行填写一个计分项。大题可留空，多级用「/」分隔，如「二、阅读 /
+          材料甲」。题型可自填。修改题号或归属会同步更新本场考卷，保留学生得分。
+        </small>
+      )}
+      <SectionMarks
+        observed={scan?.sections}
+        items={items}
+        sections={sections}
+        update={setSections}
+        limit={limit}
+      />
       {rename && (
         <div className="rename-group">
           <label>
@@ -549,83 +673,117 @@ export function PointSettings({ exam, save, focusId, busy }) {
         <span>题型</span>
         <span>满分</span>
       </div>
-      <fieldset className="point-list" disabled={!!rename}>
-        {!items.length && (
-          <div className="start-structure">
-            可按考卷添加大题和小题，也可在识别考卷后复核题目结构。
-          </div>
-        )}
-        {items.map(({ id, path, q, type, max, high }, i) => (
-          <div key={id} className="point-fields">
-            <input
-              className="parent-field"
-              aria-label={'所属大题 ' + (i + 1)}
-              autoFocus={id === focus.id && focus.field === 'path'}
-              onFocus={(e) => {
-                if (id === focus.id && focus.field === 'path') e.target.select()
-              }}
-              value={path}
-              list="question-paths"
-              maxLength={600}
-              onChange={(e) => patch(i, { path: e.target.value })}
-              placeholder="大题 / 题组（选填）"
-            />
-            <input
-              aria-label={'题号 ' + (i + 1)}
-              required
-              value={q}
-              maxLength={120}
-              autoFocus={id === focus.id && focus.field === 'q'}
-              onChange={(e) => patch(i, { q: e.target.value })}
-              placeholder="第 1 题"
-            />
-            <input
-              aria-label={'题型 ' + (i + 1)}
-              list="question-types"
-              value={type}
-              maxLength={40}
-              onChange={(e) => patch(i, { type: e.target.value })}
-              placeholder="自定义"
-            />
-            <input
-              aria-label={'满分 ' + (i + 1)}
-              autoFocus={id === focus.id && focus.field === 'max'}
-              type="number"
-              inputMode="decimal"
-              min={Math.max(0.01, high)}
-              max={exam.max}
-              step=".01"
-              value={max}
-              placeholder="待设置"
-              onChange={(e) => patch(i, { max: e.target.value })}
-            />
-            <div className="point-controls">
-              <button
-                type="button"
-                aria-label={'在第 ' + (i + 1) + ' 行后添加同组小题'}
-                title="在下方添加同组小题"
-                className="plain"
-                onClick={() => append(false, i)}
-              >
-                <Plus />
-              </button>
-              {!existing.has(id) && (
+      <div className="point-list">
+        <fieldset className="point-inputs" disabled={!!rename}>
+          {!items.length && (
+            <div className="start-structure">
+              可按考卷添加大题和小题，也可在识别考卷后复核题目结构。
+            </div>
+          )}
+          {items.map(({ id, path, q, type, max, high, suggestion }, i) => (
+            <div
+              key={id}
+              className={
+                'point-fields' +
+                (scan && (!max || !type || suggestion) ? ' check-item' : '')
+              }
+            >
+              <input
+                className="parent-field"
+                aria-label={'所属大题 ' + (i + 1)}
+                autoFocus={id === focus.id && focus.field === 'path'}
+                onFocus={(e) => {
+                  if (id === focus.id && focus.field === 'path')
+                    e.target.select()
+                }}
+                value={path}
+                list="question-paths"
+                maxLength={600}
+                onChange={(e) => patch(i, { path: e.target.value })}
+                placeholder="大题 / 题组（选填）"
+              />
+              <input
+                aria-label={'题号 ' + (i + 1)}
+                required
+                value={q}
+                maxLength={120}
+                autoFocus={id === focus.id && focus.field === 'q'}
+                onChange={(e) => patch(i, { q: e.target.value })}
+                placeholder="第 1 题"
+              />
+              <input
+                aria-label={'题型 ' + (i + 1)}
+                list="question-types"
+                value={type}
+                maxLength={40}
+                onChange={(e) => patch(i, { type: e.target.value })}
+                placeholder="自定义"
+              />
+              <input
+                aria-label={'满分 ' + (i + 1)}
+                autoFocus={id === focus.id && focus.field === 'max'}
+                type="number"
+                inputMode="decimal"
+                min={Math.max(0.01, high)}
+                max={limit}
+                step=".01"
+                value={max}
+                placeholder="待设置"
+                onChange={(e) => patch(i, { max: e.target.value })}
+              />
+              <div className="point-controls">
                 <button
                   type="button"
-                  aria-label={'移除第 ' + (i + 1) + ' 行'}
+                  aria-label={'在第 ' + (i + 1) + ' 行后添加同组小题'}
+                  title="在下方添加同组小题"
                   className="plain"
-                  onClick={() => {
-                    setItems(items.filter((x) => x.id !== id))
-                    say('')
-                  }}
+                  onClick={() => append(false, i)}
                 >
-                  <X />
+                  <Plus />
                 </button>
+                {!existing.has(id) && (
+                  <button
+                    type="button"
+                    aria-label={'移除第 ' + (i + 1) + ' 行'}
+                    className="plain"
+                    onClick={() => {
+                      setItems(items.filter((x) => x.id !== id))
+                      say('')
+                    }}
+                  >
+                    <X />
+                  </button>
+                )}
+              </div>
+              {suggestion && (
+                <small className="item-difference">
+                  卷面识别为{' '}
+                  {[suggestion.type, suggestion.max && suggestion.max + ' 分']
+                    .filter(Boolean)
+                    .join(' · ')}
+                  {suggestion.max && suggestion.max < high ? (
+                    '，低于已有得分，请核对。'
+                  ) : (
+                    <button
+                      type="button"
+                      className="plain orange"
+                      onClick={() =>
+                        patch(i, {
+                          type: suggestion.type || type,
+                          max: suggestion.max || max,
+                          suggestion: null,
+                        })
+                      }
+                    >
+                      采用卷面值
+                    </button>
+                  )}
+                </small>
               )}
             </div>
-          </div>
-        ))}
-      </fieldset>
+          ))}
+        </fieldset>
+      </div>
       <QuestionSuggestions items={items} />
       <div className="between point-add">
         {!rename && (
@@ -659,10 +817,15 @@ export function PointSettings({ exam, save, focusId, busy }) {
           </div>
         )}
         <span>
-          已设置 {total} / {exam.max} 分
+          已设置 {total} / {limit || 0} 分
         </span>
       </div>
-      {total > exam.max && (
+      {scan && Number(limit) > total && items.every((item) => item.max) && (
+        <small className="orange">
+          小题合计低于试卷满分，请核对是否漏页或漏题。
+        </small>
+      )}
+      {total > Number(limit) && (
         <small className="orange">
           小题分值合计超过试卷满分，请核对是否重复。
         </small>
@@ -674,8 +837,13 @@ export function PointSettings({ exam, save, focusId, busy }) {
       )}
       {!rename && (
         <footer>
+          {scan && (
+            <button type="button" onClick={back} disabled={busy}>
+              {fromReview ? '返回复核' : '返回选图'}
+            </button>
+          )}
           <button disabled={busy} className="primary">
-            保存分值
+            {scan ? '确认并保存结构' : '保存分值'}
           </button>
         </footer>
       )}

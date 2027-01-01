@@ -25,10 +25,15 @@ import {
   EyeOff,
   Check,
   LoaderCircle,
+  ScanLine,
+  Files,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react'
 import { get } from './storage.js'
 import { isPages, modelApi, uid, round } from './data'
 import { Drop } from './Dashboard'
+import { PaperSummary, SectionMarks } from './PaperSummary'
 export function Modal({ title, close, children, wide }) {
   const ref = useRef()
   useEffect(() => {
@@ -349,6 +354,11 @@ export function Upload({
   onPreference,
   saveRule,
   stageRule,
+  outline,
+  setOutline,
+  recognize,
+  scanError,
+  stopScan,
 }) {
   const ref = useRef()
   const [group, setGroup] = useState(preferences.group ?? false)
@@ -365,134 +375,306 @@ export function Upload({
     if (list) setFiles([...files, ...list])
     else ref.current.click()
   }
+  function move(index, step) {
+    const sorted = [...files]
+    const [file] = sorted.splice(index, 1)
+    sorted.splice(index + step, 0, file)
+    setFiles(sorted)
+  }
   return (
-    <fieldset disabled={busy} className="body">
-      <div className="between">
-        <b>{exam.title}</b>
-        {exam.demo && (
-          <button className="plain orange" onClick={create}>
-            新建正式考试
+    <>
+      <fieldset disabled={busy} className="body upload-body">
+        <div className="upload-kind" role="group" aria-label="上传用途">
+          <button
+            type="button"
+            aria-pressed={!outline}
+            onClick={() => setOutline(false)}
+          >
+            <Files />
+            学生考卷
           </button>
-        )}
-      </div>
-      {exam.demo && (
-        <small>当前是示例考试，直接添加会与示例成绩合并统计。</small>
-      )}
-      <input
-        hidden
-        type="file"
-        multiple
-        accept="image/jpeg,image/png,image/webp"
-        ref={ref}
-        onChange={(e) => {
-          add([...e.target.files])
-          e.target.value = ''
-        }}
-      />
-      <Drop compact pick={add} />
-      {!!files.length && (
-        <>
-          <div className="files">
-            {files.map((f, i) => (
-              <div className="between" key={i}>
-                <span>
-                  {i + 1}. {f.name}
-                </span>
-                <button
-                  disabled={busy}
-                  className="plain"
-                  onClick={() => setFiles(files.filter((_, j) => i !== j))}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            ))}
-          </div>
-          <label className="radio">
-            <input
-              type="checkbox"
-              checked={group}
-              onChange={(e) => {
-                setGroup(e.target.checked)
-                onPreference({ group: e.target.checked })
-              }}
-            />
-            合并为同一位学生的多页考卷（按上方顺序，最多 10 页）
-          </label>
-          {group && files.length > 1 && (
-            <small className="orange">
-              将把 {files.length} 页合为 1 份，请确认属于同一名学生。
-            </small>
+          <button
+            type="button"
+            aria-pressed={outline}
+            onClick={() => setOutline(true)}
+          >
+            <ScanLine />
+            仅识别结构
+          </button>
+        </div>
+        <div className="between">
+          <b>{outline && exam.demo ? '从试卷新建考试' : exam.title}</b>
+          {((!outline && exam.demo) || (outline && !exam.demo)) && (
+            <button className="plain orange" onClick={create}>
+              {exam.demo ? '新建正式考试' : '新建考试'}
+            </button>
           )}
-        </>
-      )}
-      <label>
-        阅卷方式
-        <select
-          aria-label="阅卷方式"
-          value={mode}
-          onChange={(e) => {
-            setMode(e.target.value)
-            onPreference({ mode: e.target.value })
-          }}
-        >
-          <option value="read">识别老师已批阅的分数</option>
-          <option value="grade">根据参考答案自动评分</option>
-        </select>
-      </label>
-      {mode === 'grade' && (
-        <label>
-          参考答案与评分标准
-          <textarea
-            rows="4"
-            value={rule}
-            onChange={(e) => {
-              setRule(e.target.value)
-              unsaved.current = e.target.value
-              stageRule(e.target.value)
-            }}
-            onBlur={flushRule}
-            placeholder="输入各题答案和分值，自动保存在本机"
-          />
-        </label>
-      )}
-      {config.ready && (
-        <small>
-          分析模型　{config.model} · {config.base}
-          <br />
-          推理强度　{effortLabels[config.reasoning_effort || '']}
+        </div>
+        <small className="upload-purpose">
+          {outline
+            ? '上传一份空白卷或已批阅试卷，自动识别大题、小题、题型和满分。多张图片按同一份试卷处理，不录入学生成绩。'
+            : '每份考卷都会在分析时自动识别大小题结构、题型和分值，和成绩一起复核。'}
+          {!outline &&
+            exam.demo &&
+            ' 当前是示例考试，直接添加会与示例成绩合并统计。'}
         </small>
+        <input
+          hidden
+          type="file"
+          multiple
+          accept="image/jpeg,image/png,image/webp"
+          ref={ref}
+          onChange={(e) => {
+            add([...e.target.files])
+            e.target.value = ''
+          }}
+        />
+        <Drop compact pick={add} />
+        {!!files.length && (
+          <>
+            <div className="files">
+              {files.map((f, i) => (
+                <div className="between" key={i}>
+                  <span>
+                    {i + 1}. {f.name}
+                  </span>
+                  <div className="row">
+                    {(outline || group) && files.length > 1 && (
+                      <>
+                        <button
+                          className="plain"
+                          aria-label={'上移第 ' + (i + 1) + ' 页'}
+                          disabled={i === 0}
+                          onClick={() => move(i, -1)}
+                        >
+                          <ArrowUp size={15} />
+                        </button>
+                        <button
+                          className="plain"
+                          aria-label={'下移第 ' + (i + 1) + ' 页'}
+                          disabled={i === files.length - 1}
+                          onClick={() => move(i, 1)}
+                        >
+                          <ArrowDown size={15} />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="plain"
+                      aria-label={'移除图片 ' + (i + 1)}
+                      onClick={() => setFiles(files.filter((_, j) => i !== j))}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {outline ? (
+              <small className={files.length > 10 ? 'danger' : ''}>
+                共 {files.length} 页，请核对顺序。每份试卷最多 10 页。
+              </small>
+            ) : (
+              <label className="radio">
+                <input
+                  type="checkbox"
+                  checked={group}
+                  onChange={(e) => {
+                    setGroup(e.target.checked)
+                    onPreference({ group: e.target.checked })
+                  }}
+                />
+                合并为同一位学生的多页考卷（按上方顺序，最多 10 页）
+              </label>
+            )}
+            {!outline && group && files.length > 1 && (
+              <small className="orange">
+                将把 {files.length} 页合为 1 份，请确认属于同一名学生。
+              </small>
+            )}
+          </>
+        )}
+        {!outline && (
+          <>
+            <label>
+              阅卷方式
+              <select
+                aria-label="阅卷方式"
+                value={mode}
+                onChange={(e) => {
+                  setMode(e.target.value)
+                  onPreference({ mode: e.target.value })
+                }}
+              >
+                <option value="read">识别老师已批阅的分数</option>
+                <option value="grade">根据参考答案自动评分</option>
+              </select>
+            </label>
+            {mode === 'grade' && (
+              <label>
+                参考答案与评分标准
+                <textarea
+                  rows="4"
+                  value={rule}
+                  onChange={(e) => {
+                    setRule(e.target.value)
+                    unsaved.current = e.target.value
+                    stageRule(e.target.value)
+                  }}
+                  onBlur={flushRule}
+                  placeholder="输入各题答案和分值，自动保存在本机"
+                />
+              </label>
+            )}
+          </>
+        )}
+        {config.ready && (
+          <small>
+            分析模型　{config.model} · {config.base}
+            <br />
+            推理强度　{effortLabels[config.reasoning_effort || '']}
+          </small>
+        )}
+        <small>
+          每张图片限 20 MB。
+          {outline
+            ? '点击识别后将照片发送至所配置的模型。原图仅供本次核对，不保存到考卷列表。'
+            : '开始分析会将考卷发送至所配置的模型，请确认已获授权。也可以仅保存到本浏览器，手动录分。'}
+        </small>
+        {outline ? (
+          <>
+            {scanError && (
+              <small className="danger" role="alert">
+                {scanError}
+              </small>
+            )}
+            <footer>
+              <button
+                className="primary"
+                disabled={busy || !files.length || files.length > 10}
+                onClick={recognize}
+              >
+                {busy ? (
+                  <>
+                    <LoaderCircle className="spin" />
+                    正在识别…
+                  </>
+                ) : (
+                  <>
+                    <ScanLine />
+                    开始识别
+                  </>
+                )}
+              </button>
+            </footer>
+          </>
+        ) : (
+          <footer>
+            <button
+              disabled={busy || !files.length}
+              onClick={() => start(group, mode, rule, false)}
+            >
+              仅导入
+            </button>
+            <button
+              className="primary"
+              disabled={
+                busy || !files.length || (mode === 'grade' && !rule.trim())
+              }
+              onClick={() => start(group, mode, rule)}
+            >
+              {busy ? <LoaderCircle className="spin" /> : '开始分析'}{' '}
+              {files.length > 0
+                ? '（' + (group ? 1 : files.length) + ' 份）'
+                : ''}
+            </button>
+          </footer>
+        )}
+      </fieldset>
+      {outline && busy && (
+        <div className="scan-stop">
+          <button type="button" className="plain" onClick={stopScan}>
+            取消识别
+          </button>
+        </div>
       )}
-      <small>
-        每张图片限 20
-        MB。开始分析会将考卷发送至所配置的模型，请确认已获授权。也可以仅保存到本浏览器，手动录分。
-      </small>
-      <footer>
-        <button
-          disabled={busy || !files.length}
-          onClick={() => start(group, mode, rule, false)}
-        >
-          仅导入
-        </button>
-        <button
-          className="primary"
-          disabled={busy || !files.length || (mode === 'grade' && !rule.trim())}
-          onClick={() => start(group, mode, rule)}
-        >
-          {busy ? <LoaderCircle className="spin" /> : '开始分析'}{' '}
-          {files.length > 0 ? '（' + (group ? 1 : files.length) + ' 份）' : ''}
-        </button>
-      </footer>
-    </fieldset>
+    </>
   )
 }
-export function Review({ row, exam, save, remove, analyze }) {
+export function PaperViewer({ images, collapsible = false }) {
+  const [expanded, setExpanded] = useState(false)
+  const [zoom, scale] = useState(1),
+    [page, go] = useState(0),
+    [rot, rotate] = useState(0)
+  return (
+    <>
+      {collapsible && (
+        <button
+          type="button"
+          className="plain toggle-scan-image"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+        >
+          <Files size={16} />
+          {expanded ? '收起原卷' : '查看原卷'}（{images.length} 页）
+        </button>
+      )}
+      <section
+        className={'photo' + (collapsible && !expanded ? ' minimized' : '')}
+      >
+        <div className="row">
+          <button
+            aria-label="上一页"
+            disabled={!page}
+            onClick={() => go(page - 1)}
+          >
+            <ChevronLeft />
+          </button>
+          {page + 1} / {images.length}
+          <button
+            aria-label="下一页"
+            disabled={page >= images.length - 1}
+            onClick={() => go(page + 1)}
+          >
+            <ChevronRight />
+          </button>
+          <button
+            aria-label="缩小"
+            disabled={zoom <= 0.5}
+            onClick={() => scale(zoom - 0.25)}
+          >
+            <ZoomOut />
+          </button>
+          <button
+            aria-label="放大"
+            disabled={zoom >= 4}
+            onClick={() => scale(zoom + 0.25)}
+          >
+            <ZoomIn />
+          </button>
+          <button aria-label="旋转" onClick={() => rotate((rot + 90) % 360)}>
+            <RotateCw />
+          </button>
+        </div>
+        <div className="viewer">
+          {images.length > 0 && (
+            <PhotoView src={images[page]} zoom={zoom} rot={rot} />
+          )}
+        </div>
+      </section>
+    </>
+  )
+}
+
+export function Review({ row, exam, save, remove, analyze, previewStructure }) {
+  const [limit, setLimit] = useState(exam.max)
+  const canAdopt =
+    !!row.paperMax &&
+    row.paperMax !== exam.max &&
+    !exam.rows.some((r) => r.status === '已完成')
   const [guide] = useState(() => questionGuide(exam))
   const [r, set] = useState(() => ({ ...row, items: reviewItems(row, guide) })),
     [images, load] = useState([]),
-    [zoom, scale] = useState(1),
-    [page, go] = useState(0),
-    [rot, rotate] = useState(0),
     [mode, choose] = useState(row.mode || exam.preferences?.mode || 'read')
   useEffect(() => {
     get(row.id).then((list) => load(list || []))
@@ -543,51 +725,7 @@ export function Review({ row, exam, save, remove, analyze }) {
   const mismatch = !!r.items.length && (missing || sum !== +r.score)
   return (
     <div className={row.file ? 'review' : ''}>
-      {row.file && (
-        <section className="photo">
-          <div className="row">
-            <button disabled={!page} onClick={() => go(page - 1)}>
-              <ChevronLeft />
-            </button>
-            {page + 1} / {images.length}
-            <button
-              disabled={page >= images.length - 1}
-              onClick={() => go(page + 1)}
-            >
-              <ChevronRight />
-            </button>
-            <button
-              aria-label="缩小"
-              disabled={zoom <= 0.5}
-              onClick={() => scale(zoom - 0.25)}
-            >
-              <ZoomOut />
-            </button>
-            <button
-              aria-label="放大"
-              disabled={zoom >= 4}
-              onClick={() => scale(zoom + 0.25)}
-            >
-              <ZoomIn />
-            </button>
-            <button aria-label="旋转" onClick={() => rotate((rot + 90) % 360)}>
-              <RotateCw />
-            </button>
-          </div>
-          <div className="viewer">
-            {images.length > 0 && (
-              <img
-                alt="考卷原图"
-                src={images[page]}
-                style={{
-                  width: zoom * 100 + '%',
-                  transform: 'rotate(' + rot + 'deg)',
-                }}
-              />
-            )}
-          </div>
-        </section>
-      )}
+      {row.file && <PaperViewer images={images} />}
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -637,10 +775,49 @@ export function Review({ row, exam, save, remove, analyze }) {
               })),
             },
             e.nativeEvent.submitter?.value === 'next',
+            limit,
           )
         }}
       >
         {row.error && <p className="danger">{row.error}</p>}
+        {row.status === '待复核' && (row.items.length > 0 || row.paperMax) && (
+          <>
+            <PaperSummary paper={row} exam={{ ...exam, max: limit }} />
+            <SectionMarks
+              sections={row.sections || []}
+              items={r.items}
+              limit={limit}
+            />
+            {(canAdopt || (row.items.length > 0 && row.score == null)) && (
+              <div className="structure-actions">
+                {canAdopt && (
+                  <button
+                    type="button"
+                    className="plain orange"
+                    onClick={() =>
+                      setLimit(limit === exam.max ? row.paperMax : exam.max)
+                    }
+                  >
+                    {limit === exam.max
+                      ? '使用卷面满分 ' + row.paperMax + ' 分'
+                      : '恢复本场满分 ' + exam.max + ' 分'}
+                  </button>
+                )}
+                {row.items.length > 0 && row.score == null && (
+                  <button
+                    type="button"
+                    className="plain orange"
+                    disabled={!images.length}
+                    onClick={() => previewStructure(r, images)}
+                  >
+                    <ScanLine size={15} />
+                    仅提取试卷结构
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
         {row.file && (
           <div className="row">
             <select value={mode} onChange={(e) => choose(e.target.value)}>
@@ -677,12 +854,12 @@ export function Review({ row, exam, save, remove, analyze }) {
           <small className="danger">本场考试已有该学号，请核对。</small>
         )}
         <label>
-          总分（满分 {exam.max}）
+          总分（满分 {limit}）
           <input
             required
             type="number"
             min="0"
-            max={exam.max}
+            max={limit}
             step=".01"
             value={r.score ?? ''}
             onChange={(e) => patch('score', e.target.value)}
@@ -763,7 +940,7 @@ export function Review({ row, exam, save, remove, analyze }) {
                     inputMode="decimal"
                     step=".01"
                     min="0"
-                    max={t.max || exam.max}
+                    max={t.max || limit}
                     value={t.points ?? ''}
                     onChange={(e) => edit(i, 'points', e.target.value)}
                   />
@@ -772,7 +949,7 @@ export function Review({ row, exam, save, remove, analyze }) {
                     type="number"
                     inputMode="decimal"
                     min=".01"
-                    max={exam.max}
+                    max={limit}
                     step=".01"
                     value={t.max ?? ''}
                     onChange={(e) => edit(i, 'max', e.target.value)}

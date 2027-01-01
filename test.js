@@ -43,12 +43,21 @@ const stub = http.createServer(async (req, res) => {
     res.end()
     return
   }
-  const score = {
-    name: '测试同学',
-    num: '2027001',
-    score: 86,
-    items: [{ q: '1（1）', type: '解答题', points: 86, note: '测试说明' }],
-  }
+  const score =
+    Array.isArray(content) && content[0].text.includes('仅识别试卷结构')
+      ? {
+          paperMax: 100,
+          sections: [{ path: ['第 1 题'], max: 100 }],
+          items: [{ path: ['第 1 题'], q: '（1）', type: '解答题', max: 100 }],
+        }
+      : {
+          name: '测试同学',
+          num: '2027001',
+          score: 86,
+          items: [
+            { q: '1（1）', type: '解答题', points: 86, note: '测试说明' },
+          ],
+        }
   res.end(
     JSON.stringify({
       choices: [
@@ -245,6 +254,16 @@ try {
   assert.match(calls.at(-1).content[0].text, /最小独立计分的小题/)
   await click('成绩分析')
   await page.locator('.rate strong', { hasText: '87.7%' }).waitFor()
+  assert.equal(await page.locator('.samples').innerText(), '3 / 4')
+  await click('识别试卷')
+  await page.locator('input[type=file]').setInputFiles([file, file])
+  await click('开始识别')
+  await text('核对识别结果').waitFor()
+  assert.equal(calls.at(-1).content.length, 3)
+  assert.ok(calls.at(-1).content[0].text.includes('仅识别试卷结构'))
+  assert.equal(await field('满分 1').inputValue(), '100')
+  await click('确认并保存结构')
+  await dialog.waitFor({ state: 'detached' })
   assert.equal(await page.locator('.samples').innerText(), '3 / 4')
   await page.reload()
   await click('模型设置')

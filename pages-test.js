@@ -37,7 +37,7 @@ const profile = await mkdtemp(join(tmpdir(), 'exam-pages-test-'))
 let browser
 const errors = []
 let requests = 0
-let paperResult, lastPrompt
+let paperResult, lastPrompt, lastImageCount
 async function openBrowser() {
   browser = await chromium.launchPersistentContext(profile, {
     executablePath: process.env.CHROME_BIN || '/usr/bin/chromium',
@@ -63,7 +63,10 @@ async function openBrowser() {
           },
         })
       const content = req.postDataJSON().messages[0].content
-      if (Array.isArray(content)) lastPrompt = content[0].text
+      if (Array.isArray(content)) {
+        lastPrompt = content[0].text
+        lastImageCount = content.length - 1
+      }
       requests++
       assert.equal(req.postDataJSON().reasoning_effort, 'xhigh')
       assert.equal(req.headers().authorization, 'Bearer fake-key')
@@ -390,9 +393,145 @@ try {
   assert.ok(csv.includes('"2","2","3"'))
   assert.deepEqual(await groupRates(), ['71.4%', '25%'])
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  // Re-reading an existing paper must not silently lower the confirmed maximum.
+  await click('模型设置')
+  await apiKey().fill('fake-key')
+  await click('保存设置')
+  await dialog().waitFor({ state: 'detached' })
+  paperResult = {
+    paperMax: 15,
+    items: [
+      { path: ['一、现代文阅读', '材料甲'], q: '1', max: 1, type: '填空题' },
+    ],
+  }
+  await click('识别试卷')
+  await page.locator('input[type=file]').setInputFiles(file)
+  await click('开始识别')
+  await dialog()
+    .getByText(/低于已有得分/)
+    .waitFor()
+  assert.equal(await field('题型 1').inputValue(), '信息提取')
+  assert.equal(await field('满分 1').inputValue(), '2')
+  assert.ok(await field('试卷满分').isDisabled())
+  assert.ok(!lastPrompt.includes('按卷面规则计分'))
+  await page.keyboard.press('Escape')
+  assert.deepEqual(await groupRates(), ['71.4%', '25%'])
+
+  // A blank reference paper contains no student's score. Scan all selected
+  // pages in one request. Retry an empty response without losing the images.
+  await click('考试管理')
+  await page
+    .locator('.examRow')
+    .filter({ hasText: '高一数学' })
+    .getByRole('button')
+    .first()
+    .click()
+  await click('上传考卷')
+  await click('仅识别结构')
+  const pages = [file, { ...file, name: 'second.png' }]
+  await page.locator('input[type=file]').setInputFiles(pages)
+  await click('上移第 2 页')
+  assert.ok(
+    (await dialog().locator('.files .between').first().innerText()).includes(
+      'second.png',
+    ),
+  )
+  paperResult = { items: [] }
+  const initialRequests = requests
+  await click('开始识别')
+  await dialog()
+    .getByText(/没有识别到可计分/)
+    .waitFor()
+  assert.equal(await dialog().locator('.files .between').count(), 2)
+  paperResult = {
+    title: '自然科学小测',
+    paperMax: 20,
+    sections: [
+      { path: ['一、基础'], max: 5 },
+      { path: ['二、实验'], max: 15 },
+    ],
+    items: [
+      { path: ['一、基础'], q: '1', type: '单选题', max: 5 },
+      { path: ['二、实验', '操作步骤'], q: '1', type: '作图题', max: null },
+      { path: ['二、实验', '操作步骤'], q: '2', type: '实验设计', max: null },
+    ],
+  }
+  await click('开始识别')
+  await page.getByRole('heading', { name: '核对识别结果' }).waitFor()
+  assert.equal(requests, initialRequests + 2)
+  assert.equal(lastImageCount, 2)
+  assert.match(lastPrompt, /仅识别试卷结构/)
+  assert.ok(!lastPrompt.includes('三、解答题'))
+  assert.equal(await field('考试名称').inputValue(), '自然科学小测')
+  assert.equal(await field('试卷满分').inputValue(), '20')
+  assert.equal(await field('满分 2').inputValue(), '')
+  assert.equal(await field('题型 3').inputValue(), '实验设计')
+  assert.equal(await field('所属大题 3').inputValue(), '二、实验 / 操作步骤')
+  await dialog()
+    .getByRole('button', { name: /查看原卷/ })
+    .click()
+  await dialog().getByRole('button', { name: '下一页', exact: true }).click()
+  assert.ok(
+    await dialog()
+      .getByRole('button', { name: '下一页', exact: true })
+      .isDisabled(),
+  )
+  await dialog()
+    .getByRole('button', { name: /收起原卷/ })
+    .click()
+  await field('班级').fill('一班')
+  await dialog().locator('.section-marks summary').click()
+  assert.equal(await field('大题满分 二、实验').inputValue(), '15')
+  assert.ok(await dialog().evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await field('满分 2').fill('6')
+  await field('满分 3').fill('9')
+  await click('确认并保存结构')
+  await dialog().waitFor({ state: 'detached' })
+  await page.getByRole('heading', { name: '自然科学小测' }).waitFor()
+  await page.locator('.question-line').first().waitFor()
+  assert.equal(await page.locator('.metric strong').first().innerText(), '0份')
+  assert.equal(await page.locator('.question-line').count(), 3)
+  assert.deepEqual(await page.locator('.group-max').allTextContents(), [
+    '5 分',
+    '15 分',
+    '15 分',
+  ])
+  await click('阅卷工作台')
+  await page.locator('.student').first().waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.student').count(), 0)
+  // The usual student mode performs the same extraction in the original model
+  // call. An unmarked sheet can be used without grading it or calling again.
+  paperResult = { ...paperResult, name: '未批样卷' }
+  await click('上传考卷')
+  await page.locator('input[type=file]').setInputFiles(file)
+  await dialog()
+    .getByRole('button', { name: /开始分析/ })
+    .click()
+  await page.getByText('未批样卷', { exact: true }).click()
+  assert.ok(lastPrompt.includes('"max":9'))
+  assert.match(lastPrompt, /未作答题/)
+  assert.equal(await field('小题满分').last().inputValue(), '9')
+  await click('仅提取试卷结构')
+  await dialog()
+    .getByText(/原卷仍保留为待复核/)
+    .waitFor()
+  await click('确认并保存结构')
+  await dialog().waitFor({ state: 'detached' })
+  assert.equal(requests, initialRequests + 3)
+  await page.reload()
+  await page.locator('.question-line').first().waitFor()
+  assert.equal(await page.locator('.metric strong').first().innerText(), '0份')
+  await click('结构与分值')
+  assert.equal(await field('满分 2').inputValue(), '6')
+  assert.equal(await field('题型 3').inputValue(), '实验设计')
+  await page.keyboard.press('Escape')
+  await click('阅卷工作台')
+  await page.locator('.student').waitFor()
+  assert.equal(await page.locator('.student').count(), 1)
+  assert.equal(await page.locator('.student .badge').innerText(), '待复核')
   assert.deepEqual(errors, [])
   console.log(
-    'Verified Pages site, styles, direct model protocol (mock), photo review, encrypted restart, rubric recovery, nested sections, types, weighted scores and export:',
+    'Verified Pages site, styles, direct model protocol (mock), photo review, encrypted restart, rubric recovery, nested sections, types, weighted scores, export, blank multi-page structure scans and reuse:',
     url,
   )
 } finally {

@@ -4,7 +4,7 @@
   "description": "阅卷台 · 考卷照片分析与成绩统计",
   "main": "server.js",
   "scripts": {
-    "test": "node --test questions.test.js && node test.js",
+    "test": "node --test questions.test.js paper.test.js && node test.js",
     "start": "node server.js",
     "build": "vite build",
     "build:pages": "vite build --mode pages --base ./ --outDir dist-pages",
