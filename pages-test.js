@@ -171,9 +171,6 @@ try {
     iv: 12,
     encrypted: true,
   })
-  await browser.close()
-  page = await openBrowser()
-  await click('上传考卷')
   const file = {
     name: 'test.png',
     mimeType: 'image/png',
@@ -182,7 +179,19 @@ try {
       'base64',
     ),
   }
+  await click('上传考卷')
   await page.locator('input[type=file]').setInputFiles(file)
+  await dialog().getByLabel('阅卷方式').selectOption('grade')
+  await page.getByRole('checkbox', { name: /合并为同一位学生/ }).check()
+  await browser.close()
+  page = await openBrowser()
+  await click('上传考卷')
+  await page.locator('input[type=file]').setInputFiles(file)
+  assert.equal(await dialog().getByLabel('阅卷方式').inputValue(), 'grade')
+  assert.ok(
+    await page.getByRole('checkbox', { name: /合并为同一位学生/ }).isChecked(),
+  )
+  await dialog().getByLabel('阅卷方式').selectOption('read')
   await dialog()
     .getByRole('button', { name: /开始分析/ })
     .click()

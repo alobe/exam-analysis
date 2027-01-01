@@ -1,6 +1,12 @@
 import React, { useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { get, set, delMany } from './storage.js'
+import {
+  get,
+  set,
+  delMany,
+  readPreferences,
+  writePreferences,
+} from './storage.js'
 import { loadSettings, saveSettings, forgetKey } from './model-settings.js'
 import {
   LayoutDashboard,
@@ -57,11 +63,12 @@ function App({ initial, initialSettings }) {
   const tab = db.tab ?? 0
   const select = (tab) => update({ tab })
   const preferences = exam?.preferences || {}
-  const onPreference = (patch) =>
-    change(exam.id, (e) => ({
-      ...e,
-      preferences: { ...e.preferences, ...patch },
-    }))
+  function onPreference(patch) {
+    const latest = state.current.exams.find((e) => e.id === exam.id)
+    const preferences = { ...latest.preferences, ...patch }
+    const stored = writePreferences(exam.id, preferences)
+    return change(exam.id, (e) => ({ ...e, preferences }), !stored)
+  }
   function editPoints(id) {
     focusQuestion(id)
     show('points')
@@ -206,6 +213,10 @@ function App({ initial, initialSettings }) {
         await delMany(rows.map((r) => r.id))
         return
       }
+      writePreferences(
+        exam.id,
+        state.current.exams.find((e) => e.id === exam.id).preferences,
+      )
       show('')
       setFiles([])
       select(0)
@@ -544,6 +555,7 @@ function App({ initial, initialSettings }) {
                   return
                 const exams = db.exams.filter((e) => e !== exam)
                 if (!(await update({ exams, current: exams[0]?.id }))) return
+                writePreferences(exam.id, null)
                 close()
                 await delMany(exam.rows.map((r) => r.id))
               }}
@@ -639,10 +651,13 @@ function App({ initial, initialSettings }) {
   )
 }
 async function init() {
-  const db = (await get('db')) || seed()
+  const saved = await get('db')
+  const db = saved || seed()
+  if (!saved) await set('db', db)
   const settings = await loadSettings(db.config)
   for (const e of db.exams) {
     upgradeDemo(e)
+    e.preferences = readPreferences(e)
     for (const r of e.rows) if (r.status === '分析中') r.status = '待分析'
   }
   createRoot(document.getElementById('root')).render(
