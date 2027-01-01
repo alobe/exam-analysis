@@ -47,7 +47,7 @@ const stub = http.createServer(async (req, res) => {
     name: '测试同学',
     num: '2027001',
     score: 86,
-    items: [{ q: '选择题', points: 86, note: '测试说明' }],
+    items: [{ q: '1（1）', type: '解答题', points: 86, note: '测试说明' }],
   }
   res.end(
     JSON.stringify({
@@ -79,7 +79,7 @@ try {
     args: ['--no-sandbox'],
   })
   const page = await browser.newPage()
-  page.setDefaultTimeout(4500)
+  page.setDefaultTimeout(11000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('dialog', (d) => d.accept())
@@ -157,11 +157,26 @@ try {
   await text('测试同学').waitFor()
   assert.equal(await page.locator('.metric strong').nth(1).innerText(), '91分')
   await click('成绩分析')
-  await text('平均 91 分').waitFor()
+  await text('待设分值').waitFor()
+  await click('去设置')
+  await field('满分 1').fill('100')
+  await click('保存分值')
+  await text('91%').waitFor()
+  await page.reload()
+  await text('91%').waitFor()
+  assert.equal(await text('成绩排名').count(), 0)
+  assert.equal(await page.locator('.question-line').count(), 1)
+  await page.locator('.question-line').click()
+  await text('实得 91 分 ÷ 应得 100 分').waitFor()
   const download = page.waitForEvent('download')
   await click('导出成绩')
   const csv = await readFile(await (await download).path(), 'utf8')
   assert.match(csv, /测试同学.*91/)
+  const rateDownload = page.waitForEvent('download')
+  await click('导出小题统计')
+  const ratesCsv = await readFile(await (await rateDownload).path(), 'utf8')
+  assert.match(ratesCsv, /91%/)
+  assert.ok(!ratesCsv.includes('测试同学'))
   await click('模型设置')
   assert.equal(await dialog.locator('input[type=password]').inputValue(), '')
   await field('模型名称').fill('fail')
@@ -169,6 +184,10 @@ try {
   await click('保存设置')
   await click('上传考卷')
   await page.locator('input[type=file]').setInputFiles(file)
+  assert.equal(await dialog.getByLabel('阅卷方式').inputValue(), 'grade')
+  assert.ok(await merge.isChecked())
+  await merge.uncheck()
+  await dialog.getByLabel('阅卷方式').selectOption('read')
   await dialog.getByRole('button', { name: /开始分析/ }).click()
   await page.locator('.badge.bad').click()
   await dialog.getByText(/401/).waitFor()
@@ -195,6 +214,8 @@ try {
   await dialog.waitFor({ state: 'detached' })
   await click('上传考卷')
   await page.locator('input[type=file]').setInputFiles([file, file])
+  assert.equal(await merge.isChecked(), false)
+  assert.equal(await dialog.getByLabel('阅卷方式').inputValue(), 'read')
   await dialog.getByRole('button', { name: /开始分析/ }).click()
   await page
     .locator('.student .badge')
@@ -218,6 +239,11 @@ try {
     '78.5分',
   )
   assert.equal(calls.at(-1).auth, 'Bearer test-updated')
+  assert.match(calls.at(-1).content[0].text, /"max":100/)
+  assert.match(calls.at(-1).content[0].text, /最小独立计分的小题/)
+  await click('成绩分析')
+  await text('87.7%').waitFor()
+  assert.equal(await page.locator('.samples').innerText(), '3 / 4')
   await page.reload()
   await click('模型设置')
   assert.equal(await field('API Key').inputValue(), '')

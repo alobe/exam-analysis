@@ -1,3 +1,4 @@
+import { questionKey, questionGuide, reviewItems, isSection } from './questions'
 import { canRemember } from './model-settings.js'
 import { effortLabels, modelEndpoint } from './model.js'
 import React, { useEffect, useRef, useState } from 'react'
@@ -326,12 +327,22 @@ export function ExamForm({ exam, save, remove }) {
     </form>
   )
 }
-export function Upload({ files, setFiles, exam, start, busy, create, config }) {
+export function Upload({
+  files,
+  setFiles,
+  exam,
+  start,
+  busy,
+  create,
+  config,
+  preferences,
+  onPreference,
+  saveRule,
+}) {
   const ref = useRef()
-  const [group, merge] = useState(false),
-    [mode, setMode] = useState('read'),
-    [rule, setRule] = useState(exam.rule || '')
-  useEffect(() => setRule(exam.rule || ''), [exam.id])
+  const group = preferences.group ?? false
+  const mode = preferences.mode || 'read'
+  const [rule, setRule] = useState(exam.rule || '')
   function add(list) {
     if (list) setFiles([...files, ...list])
     else ref.current.click()
@@ -383,26 +394,41 @@ export function Upload({ files, setFiles, exam, start, busy, create, config }) {
             <input
               type="checkbox"
               checked={group}
-              onChange={(e) => merge(e.target.checked)}
+              onChange={(e) => onPreference({ group: e.target.checked })}
             />
             合并为同一位学生的多页考卷（按上方顺序，最多 10 页）
           </label>
+          {group && files.length > 1 && (
+            <small className="orange">
+              将把 {files.length} 页合为 1 份，请确认属于同一名学生。
+            </small>
+          )}
         </>
       )}
       <label>
         阅卷方式
-        <select value={mode} onChange={(e) => setMode(e.target.value)}>
+        <select
+          aria-label="阅卷方式"
+          value={mode}
+          onChange={(e) => onPreference({ mode: e.target.value })}
+        >
           <option value="read">识别老师已批阅的分数</option>
           <option value="grade">根据参考答案自动评分</option>
         </select>
       </label>
       {mode === 'grade' && (
-        <textarea
-          rows="4"
-          value={rule}
-          onChange={(e) => setRule(e.target.value)}
-          placeholder="输入各题答案和分值，保存到本次考试"
-        />
+        <label>
+          参考答案与评分标准
+          <textarea
+            rows="4"
+            value={rule}
+            onChange={(e) => setRule(e.target.value)}
+            onBlur={() => {
+              if (rule !== (exam.rule || '')) saveRule(rule)
+            }}
+            placeholder="输入各题答案和分值，离开输入框后自动保存"
+          />
+        </label>
       )}
       {config.ready && (
         <small>
@@ -418,7 +444,7 @@ export function Upload({ files, setFiles, exam, start, busy, create, config }) {
       <footer>
         <button
           disabled={busy || !files.length}
-          onClick={() => start(group, null, rule)}
+          onClick={() => start(group, mode, rule, false)}
         >
           仅导入
         </button>
@@ -435,12 +461,13 @@ export function Upload({ files, setFiles, exam, start, busy, create, config }) {
   )
 }
 export function Review({ row, exam, save, remove, analyze }) {
-  const [r, set] = useState(row),
+  const [guide] = useState(() => questionGuide(exam))
+  const [r, set] = useState(() => ({ ...row, items: reviewItems(row, guide) })),
     [images, load] = useState([]),
     [zoom, scale] = useState(1),
     [page, go] = useState(0),
     [rot, rotate] = useState(0),
-    [mode, choose] = useState(row.mode || 'read')
+    [mode, choose] = useState(row.mode || exam.preferences?.mode || 'read')
   useEffect(() => {
     get(row.id).then((list) => load(list || []))
   }, [])
@@ -448,14 +475,30 @@ export function Review({ row, exam, save, remove, analyze }) {
   const edit = (i, key, value) =>
     patch(
       'items',
-      r.items.map((t, j) => (i === j ? { ...t, [key]: value } : t)),
+      r.items.map((t, j) => {
+        if (i !== j) return t
+        if (key === 'q') {
+          const def = guide.find((x) => questionKey(x.q) === questionKey(value))
+          if (def) return { ...t, ...def, q: value }
+        }
+        return { ...t, [key]: value }
+      }),
     )
+  const present = new Set(r.items.map((t) => questionKey(t.q)))
+  const remaining = guide.filter((t) => !present.has(questionKey(t.q)))
+  function addItem() {
+    let index = r.items.length + 1
+    while (present.has(String(index))) index++
+    patch('items', [
+      ...r.items,
+      { ...(remaining[0] || { q: '第 ' + index + ' 题' }), points: '' },
+    ])
+  }
   const sum = round(r.items.reduce((a, b) => a + Number(b.points), 0))
   const duplicate =
     r.num?.trim() &&
     exam.rows.some((t) => t.id !== r.id && t.num === r.num.trim())
-  const repeated =
-    new Set(r.items.map((t) => t.q.trim())).size !== r.items.length
+  const repeated = present.size !== r.items.length
   const missing = r.items.some((t) => t.points === '' || t.points == null)
   const mismatch = !!r.items.length && (missing || sum !== +r.score)
   return (
@@ -508,8 +551,26 @@ export function Review({ row, exam, save, remove, analyze }) {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (repeated || r.items.some((t) => !t.q.trim()))
+          if (repeated || r.items.some((t) => !questionKey(t.q)))
             return alert('请检查题号，题号不能为空或重复')
+          const otherScores = new Map()
+          for (const other of exam.rows) {
+            if (other.id === row.id || other.status !== '已完成') continue
+            for (const t of other.items) {
+              const id = questionKey(t.q)
+              otherScores.set(
+                id,
+                Math.max(otherScores.get(id) || 0, t.points || 0),
+              )
+            }
+          }
+          for (const t of r.items) {
+            const id = questionKey(t.q)
+            if (t.max && Number(t.max) < otherScores.get(id))
+              return alert(t.q + ' 满分不能低于其他已确认考卷的该题得分。')
+            if (/^\d+\(\d+\)$/.test(id) && present.has(id.split('(')[0]))
+              return alert('同一道题请仅保留各小问，避免重复计算整题得分。')
+          }
           if (
             mismatch &&
             !confirm('分题得分缺失或合计与总分不符，仍按填写的总分统计吗？')
@@ -523,9 +584,12 @@ export function Review({ row, exam, save, remove, analyze }) {
               score: +r.score,
               status: '已完成',
               error: '',
+              mode,
               items: r.items.map((t) => ({
-                ...t,
                 q: t.q.trim(),
+                type: t.type || '',
+                note: t.note || '',
+                max: t.max ? +t.max : null,
                 points: t.points === '' || t.points == null ? null : +t.points,
               })),
             },
@@ -583,54 +647,96 @@ export function Review({ row, exam, save, remove, analyze }) {
         </label>
         <div className="between">
           <b>分题得分</b>
-          <button
-            className="plain orange"
-            type="button"
-            onClick={() =>
-              patch('items', [
-                ...r.items,
-                { q: '第 ' + (r.items.length + 1) + ' 题', points: '' },
-              ])
-            }
-          >
-            <Plus size={15} />
-            添加题目
-          </button>
-        </div>
-        {r.items.map((t, i) => (
-          <div key={i}>
-            <div className="row">
-              <input
-                aria-label="题号"
-                required
-                value={t.q}
-                onChange={(e) => edit(i, 'q', e.target.value)}
-              />
-              <input
-                aria-label="得分"
-                type="number"
-                step=".01"
-                min="0"
-                max={exam.max}
-                value={t.points ?? ''}
-                onChange={(e) => edit(i, 'points', e.target.value)}
-              />
+          <div className="row">
+            {remaining.length > 1 && (
               <button
+                className="plain orange"
                 type="button"
-                className="plain"
                 onClick={() =>
-                  patch(
-                    'items',
-                    r.items.filter((_, j) => i !== j),
-                  )
+                  patch('items', [
+                    ...r.items,
+                    ...remaining.map((t) => ({ ...t, points: '' })),
+                  ])
                 }
               >
-                <X size={16} />
+                补齐题号
               </button>
-            </div>
-            {t.note && <small>{t.note}</small>}
+            )}
+            <button className="plain orange" type="button" onClick={addItem}>
+              <Plus size={15} />
+              添加题目
+            </button>
           </div>
-        ))}
+        </div>
+        {r.items.length > 0 && (
+          <div className="review-items">
+            <small>
+              请细分到每个小问。同场考试共用满分，无法确认时可暂时留空。
+            </small>
+            <div className="answer-fields field-head">
+              <span>题号</span>
+              <span>得分</span>
+              <span>满分</span>
+            </div>
+            {r.items.map((t, i) => (
+              <div key={i}>
+                <div className="answer-fields">
+                  <input
+                    aria-label="题号"
+                    required
+                    value={t.q}
+                    onChange={(e) => edit(i, 'q', e.target.value)}
+                  />
+                  <input
+                    aria-label="得分"
+                    type="number"
+                    inputMode="decimal"
+                    step=".01"
+                    min="0"
+                    max={t.max || exam.max}
+                    value={t.points ?? ''}
+                    onChange={(e) => edit(i, 'points', e.target.value)}
+                  />
+                  <input
+                    aria-label="小题满分"
+                    type="number"
+                    inputMode="decimal"
+                    min=".01"
+                    max={exam.max}
+                    step=".01"
+                    value={t.max ?? ''}
+                    onChange={(e) => edit(i, 'max', e.target.value)}
+                    placeholder="待设"
+                  />
+                  <button
+                    type="button"
+                    className="plain"
+                    aria-label={'删除 ' + t.q}
+                    onClick={() =>
+                      patch(
+                        'items',
+                        r.items.filter((_, j) => i !== j),
+                      )
+                    }
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                {isSection(t.q) && (
+                  <small className="orange">
+                    大题汇总不计入小题得分率，请按小题录入。
+                  </small>
+                )}
+                {t.detectedMax && (
+                  <small className="orange">
+                    模型识别满分为 {t.detectedMax}，已优先使用本场设置，请核对。
+                  </small>
+                )}
+                {t.note && <small>{t.note}</small>}
+              </div>
+            ))}
+          </div>
+        )}
         {!!r.items.length && (
           <button
             type="button"

@@ -32,12 +32,16 @@ import {
 } from './data'
 import { Metrics, Table, Analysis, Chart, Drop } from './Dashboard'
 import { Modal, Settings, Review, Upload, ExamForm } from './Forms'
+import { PointSettings } from './QuestionPanel'
+import { confirmRow, questionGuide } from './questions'
+import { upgradeDemo } from './demo'
 import './style.css'
+import './questions.css'
 
 function App({ initial, initialSettings }) {
   const [db, render] = useState(initial),
     state = useRef(initial),
-    [tab, select] = useState(0),
+    [focusId, focusQuestion] = useState(),
     [modal, show] = useState(''),
     [menu, toggle] = useState(false),
     [files, setFiles] = useState([]),
@@ -50,6 +54,18 @@ function App({ initial, initialSettings }) {
   const stop = useRef(false)
   const exam = db.exams.find((e) => e.id === db.current)
   const { config } = settings
+  const tab = db.tab ?? 0
+  const select = (tab) => update({ tab })
+  const preferences = exam?.preferences || {}
+  const onPreference = (patch) =>
+    change(exam.id, (e) => ({
+      ...e,
+      preferences: { ...e.preferences, ...patch },
+    }))
+  function editPoints(id) {
+    focusQuestion(id)
+    show('points')
+  }
   function toast(s) {
     say(s)
     clearTimeout(timer.current)
@@ -89,8 +105,7 @@ function App({ initial, initialSettings }) {
     )
   }
   function switchTo(id) {
-    update({ current: id })
-    select(0)
+    update({ current: id, tab: tab === 1 ? 1 : 0 })
     toggle(false)
     show('')
   }
@@ -118,14 +133,13 @@ function App({ initial, initialSettings }) {
       changeRow(eid, r.id, { status: '分析中' }, false)
       try {
         const images = await get(r.id)
+        const currentExam = state.current.exams.find((e) => e.id === eid)
         const data = await modelApi({
           ...c,
           images,
           max: exam.max,
-          rule:
-            r.mode === 'grade'
-              ? state.current.exams.find((e) => e.id === eid).rule
-              : '',
+          questions: questionGuide(currentExam),
+          rule: r.mode === 'grade' ? currentExam.rule : '',
           mode: r.mode,
         })
         const graded = result(data, exam.max)
@@ -152,9 +166,9 @@ function App({ initial, initialSettings }) {
         (!config.needsKey && !config.base.includes('api.openai.com')))
     )
   }
-  async function start(group, mode, rule) {
+  async function start(group, mode, rule, analyze = true) {
     if (group && files.length > 10) return alert('同一份考卷最多合并 10 页')
-    if (mode && !configured()) {
+    if (analyze && !configured()) {
       show('setup')
       return
     }
@@ -170,7 +184,7 @@ function App({ initial, initialSettings }) {
           id,
           file: list[0].name,
           status: '待分析',
-          mode: mode || 'read',
+          mode,
           name: '',
           num: '',
           score: null,
@@ -181,6 +195,7 @@ function App({ initial, initialSettings }) {
         !(await change(exam.id, (e) => ({
           ...e,
           rule,
+          preferences: { ...e.preferences, mode, group, status: '' },
           rows: [...rows, ...e.rows],
         })))
       ) {
@@ -190,7 +205,7 @@ function App({ initial, initialSettings }) {
       show('')
       setFiles([])
       select(0)
-      if (mode) run(rows)
+      if (analyze) run(rows)
       else toast('已导入，可点击详情手动录分')
     } catch (e) {
       await delMany(rows.map((r) => r.id))
@@ -402,6 +417,8 @@ function App({ initial, initialSettings }) {
                   key={exam.id + ':' + exam.rows.length}
                   exam={exam}
                   onOpen={review}
+                  preferences={preferences}
+                  onPreference={onPreference}
                 />
                 <aside className="stack">
                   <Chart exam={exam} />
@@ -415,7 +432,13 @@ function App({ initial, initialSettings }) {
                 </aside>
               </div>
             ) : (
-              <Analysis exam={exam} onOpen={review} />
+              <Analysis
+                key={exam.id}
+                exam={exam}
+                edit={editPoints}
+                preferences={preferences}
+                onPreference={onPreference}
+              />
             )}
           </>
         )}
@@ -437,11 +460,30 @@ function App({ initial, initialSettings }) {
               review: '考卷详情与复核',
               upload: '上传考卷',
               info: '本地数据',
+              points: '小题分值设置',
             }[modal]
           }
           close={close}
           wide={modal === 'review' && row.file}
         >
+          {modal === 'points' && (
+            <PointSettings
+              exam={exam}
+              focusId={focusId}
+              busy={busy}
+              save={async (questions) => {
+                wait(true)
+                try {
+                  if (await change(exam.id, (e) => ({ ...e, questions }))) {
+                    show('')
+                    toast('小题分值已保存，统计已更新')
+                  }
+                } finally {
+                  wait(false)
+                }
+              }}
+            />
+          )}
           {['setup', 'settings'].includes(modal) && (
             <Settings
               settings={settings}
@@ -479,14 +521,19 @@ function App({ initial, initialSettings }) {
           {['new', 'edit', 'fromUpload'].includes(modal) && (
             <ExamForm
               exam={modal === 'edit' ? exam : null}
-              save={(obj) => {
-                if (modal === 'edit')
-                  change(obj.id, (prev) => ({ ...obj, rows: prev.rows }))
-                else {
-                  update({ exams: [obj, ...db.exams], current: obj.id })
-                  select(0)
-                }
-                show(modal === 'fromUpload' ? 'upload' : '')
+              save={async (obj) => {
+                const ok =
+                  modal === 'edit'
+                    ? await change(obj.id, (prev) => ({
+                        ...obj,
+                        rows: prev.rows,
+                      }))
+                    : await update({
+                        exams: [obj, ...db.exams],
+                        current: obj.id,
+                        tab: 0,
+                      })
+                if (ok) show(modal === 'fromUpload' ? 'upload' : '')
               }}
               remove={async () => {
                 if (progress) return alert('请等待分析结束')
@@ -502,6 +549,10 @@ function App({ initial, initialSettings }) {
           {['upload', 'setup', 'fromUpload'].includes(modal) && (
             <div hidden={modal !== 'upload'}>
               <Upload
+                key={exam.id}
+                saveRule={(rule) => change(exam.id, (e) => ({ ...e, rule }))}
+                preferences={preferences}
+                onPreference={onPreference}
                 config={config}
                 files={files}
                 setFiles={setFiles}
@@ -519,7 +570,7 @@ function App({ initial, initialSettings }) {
               exam={exam}
               analyze={(mode) => retry([{ ...row, mode }])}
               save={async (r, next) => {
-                if (!(await changeRow(exam.id, r.id, r))) return
+                if (!(await change(exam.id, (e) => confirmRow(e, r)))) return
                 if (next) {
                   review(
                     exam.rows.find(
@@ -553,7 +604,15 @@ function App({ initial, initialSettings }) {
                 {db.exams.length} 场考试
               </h3>
               <p>
-                照片、成绩与模型地址保存在当前浏览器中，不会跨设备同步。清除网站数据将移除这些记录，请及时导出成绩。
+                考试、照片、成绩、评分标准、小题分值和阅卷偏好都保存在当前浏览器中。清除网站数据会移除这些记录，请及时导出。
+              </p>
+              <p>
+                模型地址、名称和推理强度会在保存后恢复。
+                {settings.remembered
+                  ? 'API Key 已在本机加密保存。'
+                  : settings.restoreFailed
+                    ? '本地密钥无法解密，请在模型设置中重新填写。'
+                    : '当前未记住 API Key。'}
               </p>
               <p>
                 {isPages
@@ -579,8 +638,10 @@ function App({ initial, initialSettings }) {
 async function init() {
   const db = (await get('db')) || seed()
   const settings = await loadSettings(db.config)
-  for (const e of db.exams)
+  for (const e of db.exams) {
+    upgradeDemo(e)
     for (const r of e.rows) if (r.status === '分析中') r.status = '待分析'
+  }
   createRoot(document.getElementById('root')).render(
     <App initial={db} initialSettings={settings} />,
   )

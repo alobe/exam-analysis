@@ -79,6 +79,14 @@ async function openBrowser() {
                     : JSON.stringify({
                         name: '测试学生',
                         score: 87,
+                        items: [
+                          {
+                            q: '第 13 题 (1)',
+                            points: 3.5,
+                            max: 5,
+                            type: '解答题',
+                          },
+                        ],
                         num: '999',
                       }),
               },
@@ -88,6 +96,7 @@ async function openBrowser() {
       })
     },
   )
+  page.on('dialog', (d) => d.accept())
   const response = await page.goto(url)
   assert.equal(response.status(), 200)
   await page.getByText('陈思远').waitFor()
@@ -195,7 +204,7 @@ try {
   await page.keyboard.press('Escape')
   await click('模型设置')
   assert.ok(await dialog().evaluate((el) => el.scrollWidth <= el.clientWidth))
-  page.once('dialog', (d) => d.accept())
+
   await click('清除密钥')
   await dialog().getByText('密钥已清除。').waitFor()
   assert.equal(await apiKey().inputValue(), '')
@@ -208,6 +217,25 @@ try {
   assert.equal(await remember().isChecked(), false)
   await page.keyboard.press('Escape')
   await click('成绩分析')
+  await page.getByText('小题得分率', { exact: false }).first().waitFor()
+  assert.equal(await page.getByText('成绩排名', { exact: true }).count(), 0)
+  assert.equal(await page.locator('.question-row').count(), 20)
+  await page.getByLabel('筛选题型').selectOption('解答题')
+  assert.equal(await page.locator('.question-row').count(), 8)
+  await page.getByLabel('按得分率排序').click()
+  const rates = await page.locator('.rate strong').allTextContents()
+  assert.deepEqual(
+    rates,
+    rates.slice().sort((a, b) => parseFloat(a) - parseFloat(b)),
+  )
+  await page.reload()
+  await page.locator('.question-panel').waitFor()
+  assert.equal(await page.getByLabel('筛选题型').inputValue(), '解答题')
+  assert.deepEqual(await page.locator('.rate strong').allTextContents(), rates)
+  await page.getByText('第 13 题（1）', { exact: true }).click()
+  assert.ok(
+    (await page.locator('.question-details').innerText()).includes('215 分'),
+  )
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
   console.log(

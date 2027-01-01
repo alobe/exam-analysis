@@ -18,6 +18,7 @@ async function call({
   mode,
   test,
   reasoning_effort,
+  questions,
 }) {
   if (!model?.trim() || !base?.trim()) fail('请填写模型名称和接口地址')
   const local = base === 'local' && process.env.LOCAL_MODEL_URL
@@ -53,6 +54,7 @@ async function call({
     mode,
     test,
     reasoning_effort,
+    questions,
   })
   return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? https : http).request(

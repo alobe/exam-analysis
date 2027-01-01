@@ -687,26 +687,6 @@ button.drop:hover:not(:disabled),
   border-radius: 10px;
   margin-bottom: 18px;
 }
-.summary,
-.plain.summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
-  gap: 12px;
-  overflow-wrap: anywhere;
-}
-.summary b {
-  flex: 1;
-  text-align: left;
-  white-space: normal;
-}
-.summary span {
-  color: #686e79;
-  min-width: 22%;
-}
 .examRow {
   padding: 18px 0;
 }
@@ -1137,10 +1117,6 @@ input[type='checkbox'] {
   }
   .modalHead {
     padding: 15px 18px;
-  }
-  .summary,
-  .plain.summary {
-    font-size: 13px;
   }
 }
 @media (max-width: 370px) {

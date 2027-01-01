@@ -1,3 +1,5 @@
+import { demoRows } from './demo.js'
+import { questionKey, formatRate, questionLabel } from './questions.js'
 import { directModel } from './model.js'
 export const isPages = import.meta.env?.MODE === 'pages'
 export const uid = () =>
@@ -10,30 +12,7 @@ export const defaults = {
   mode: 'read',
 }
 export function seed() {
-  const names =
-    '陈思远 林雨桐 张浩然 王梓涵 李明轩 赵一诺 周子墨 刘诗涵 孙嘉怡 吴俊杰 徐子涵 丁可欣 许嘉豪 蒋星辰 郑若曦 叶清扬 何雨欣 马小川 杨嘉诚 沈佳宁 朱悦 罗晨 黄晓东 彭一凡 杜思源 夏明月 郭小雨 余文博 高卓 方逸凡 魏可 唐沐阳 谢思琪 潘思远 梁嘉慧 田心 邹子轩 陈思彤 姚安琪 袁宇航 徐安然 韩笑'.split(
-      ' ',
-    )
-  const scores = [
-    96, 88, 75, 92, 84, 58, 89, 79, 98, 94, 86, 77, 90, 83, 82, 82, 84, 74, 78,
-    67, 92, 86, 95, 85, 79, 73, 60, 65, 68, 85, 82, 83, 94, 78, 76, 85, 84, 81,
-    56, 91, 88, 64,
-  ]
-  const rows = names.map((name, i) => {
-    const score = scores[i]
-    const points = [Math.round(score * 0.4), Math.round(score * 0.2)]
-    return {
-      id: uid(),
-      name,
-      num: String(20260101 + i),
-      score,
-      status: '已完成',
-      items: ['一、选择题', '二、填空题', '三、解答题'].map((q, k) => ({
-        q,
-        points: points[k] ?? score - points[0] - points[1],
-      })),
-    }
-  })
+  const rows = demoRows(uid)
   const exam = {
     id: uid(),
     title: '高一数学期中考试',
@@ -42,6 +21,7 @@ export function seed() {
     max: 100,
     rows,
     demo: true,
+    demoVersion: 2,
   }
   return { exams: [exam], current: exam.id, config: defaults }
 }
@@ -73,6 +53,10 @@ export function result(data, max) {
     ? data.items.slice(0, 300).map((i) => ({
         q: str(i?.q),
         points: number(i?.points),
+        max:
+          number(i?.max ?? i?.maxPoints ?? i?.fullScore ?? i?.max_score) ||
+          null,
+        type: str(i?.type).slice(0, 40),
         note: str(i?.note),
       }))
     : []
@@ -115,9 +99,15 @@ export async function photo(file) {
   return canvas.toDataURL('image/jpeg', 0.89)
 }
 export function exportCSV(exam) {
-  const questions = [
-    ...new Set(exam.rows.flatMap((r) => r.items.map((t) => t.q))),
-  ]
+  const labels = new Map()
+  for (const t of [
+    ...(exam.questions || []),
+    ...exam.rows.flatMap((r) => r.items),
+  ]) {
+    const id = questionKey(t.q)
+    if (id && !labels.has(id)) labels.set(id, t.q)
+  }
+  const questions = [...labels.values()]
   const grid = [
     [
       '考试',
@@ -131,21 +121,63 @@ export function exportCSV(exam) {
       '备注',
       ...questions,
     ],
-    ...exam.rows.map((r) => [
+    ...exam.rows.map((r) => {
+      const confirmed = r.status === '已完成'
+      const points = new Map(r.items.map((t) => [questionKey(t.q), t.points]))
+      return [
+        exam.title,
+        exam.cls,
+        exam.date,
+        r.name,
+        r.num,
+        exam.max,
+        confirmed ? r.score : '',
+        r.status,
+        r.note,
+        ...[...labels.keys()].map((id) => (confirmed ? points.get(id) : '')),
+      ]
+    }),
+  ]
+  downloadCSV(exam.title + '-成绩.csv', grid)
+}
+
+export function exportRates(exam, entries, n) {
+  const grid = [
+    [
+      '考试',
+      '班级',
+      '题号',
+      '题型',
+      '满分',
+      '有效份数',
+      '缺失份数',
+      '实得总分',
+      '应得总分',
+      '得分率',
+      '满分人数',
+      '部分得分人数',
+      '零分人数',
+    ],
+    ...entries.map((t) => [
       exam.title,
       exam.cls,
-      exam.date,
-      r.name,
-      r.num,
-      exam.max,
-      r.status === '已完成' ? r.score : '',
-      r.status,
-      r.note,
-      ...questions.map((q) =>
-        r.status === '已完成' ? r.items.find((t) => t.q === q)?.points : '',
-      ),
+      questionLabel(t.q),
+      t.type,
+      t.conflict ? '分值冲突' : t.max,
+      t.count,
+      n - t.count,
+      t.total,
+      t.rate == null ? '' : t.possible,
+      t.rate == null ? '' : formatRate(t.rate),
+      t.rate == null ? '' : t.full,
+      t.rate == null ? '' : t.count - t.full - t.zero,
+      t.zero,
     ]),
   ]
+  downloadCSV(exam.title + '-小题得分率.csv', grid)
+}
+
+function downloadCSV(filename, grid) {
   const csv = grid
     .map((row) =>
       row
@@ -161,7 +193,7 @@ export function exportCSV(exam) {
     )
     .join('\r\n')
   const a = document.createElement('a')
-  a.download = exam.title + '-成绩.csv'
+  a.download = filename
   a.href = URL.createObjectURL(
     new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }),
   )

@@ -13,6 +13,7 @@ import {
   Users,
   Inbox,
 } from 'lucide-react'
+import { QuestionPanel } from './QuestionPanel'
 import { Metric, UploadArt } from './Art'
 import { stats, round } from './data'
 export function Metrics({ exam }) {
@@ -107,11 +108,11 @@ export function Drop({ pick, compact = false }) {
     </button>
   )
 }
-export function Table({ exam, onOpen }) {
+export function Table({ exam, onOpen, preferences, onPreference }) {
   const [search, query] = useState(''),
-    [filter, choose] = useState(''),
-    [sort, order] = useState(0),
     [page, go] = useState(0)
+  const filter = preferences.status || ''
+  const sort = preferences.scoreSort || 0
   const filtered = exam.rows.filter(
     (r) =>
       (!filter || r.status === filter) &&
@@ -159,7 +160,7 @@ export function Table({ exam, onOpen }) {
               aria-label="筛选状态"
               value={filter}
               onChange={(e) => {
-                choose(e.target.value)
+                onPreference({ status: e.target.value })
                 go(0)
               }}
             >
@@ -181,7 +182,7 @@ export function Table({ exam, onOpen }) {
         <button
           className="plain"
           onClick={() => {
-            order(sort === 0 ? -1 : sort === -1 ? 1 : 0)
+            onPreference({ scoreSort: sort === 0 ? -1 : sort === -1 ? 1 : 0 })
             go(0)
           }}
         >
@@ -284,63 +285,24 @@ export function Table({ exam, onOpen }) {
     </section>
   )
 }
-export function Analysis({ exam, onOpen }) {
+export function Analysis({ exam, edit, preferences, onPreference }) {
   const { n, low, pass } = stats(exam)
-  const rows = exam.rows
-    .filter((r) => r.status === '已完成')
-    .sort((a, b) => b.score - a.score)
-  const qs = [...new Set(rows.flatMap((r) => r.items.map((t) => t.q)))]
   return (
-    <div className="layout">
-      <div className="stack">
-        <section className="panel pad">
-          <h3>各题得分统计</h3>
-          {qs.length ? (
-            qs.map((q) => {
-              const scores = rows.flatMap((r) =>
-                r.items
-                  .filter((i) => i.q === q && i.points != null)
-                  .map((i) => i.points),
-              )
-              return (
-                <div className="summary" key={q}>
-                  <b>{q}</b>
-                  <span>{scores.length} 份</span>
-                  <span>
-                    平均{' '}
-                    {scores.length
-                      ? round(scores.reduce((a, b) => a + b, 0) / scores.length)
-                      : '—'}{' '}
-                    分
-                  </span>
-                </div>
-              )
-            })
-          ) : (
-            <p>暂无已确认的分题数据</p>
-          )}
-        </section>
-        <section className="panel pad">
-          <h3>成绩排名</h3>
-          {rows.map((r) => (
-            <button
-              key={r.id}
-              className="plain summary"
-              onClick={() => onOpen(r)}
-            >
-              <b>第 {rows.findIndex((t) => t.score === r.score) + 1} 名</b>
-              <span>{r.name}</span>
-              <strong>{r.score} 分</strong>
-              <ChevronRight size={16} />
-            </button>
-          ))}
-          {!n && <p>暂无确认成绩</p>}
-        </section>
-      </div>
+    <div className="layout analysis-layout">
+      <QuestionPanel
+        exam={exam}
+        n={n}
+        edit={edit}
+        preferences={preferences}
+        onPreference={onPreference}
+      />
       <div className="stack">
         <Chart exam={exam} />
         <section className="panel pad">
-          <h3>班级概况</h3>
+          <h3>
+            <Users size={19} />
+            班级概况
+          </h3>
           <p>最低分　{low} 分</p>
           <p>及格人数　{pass} 人</p>
           <p>未及格人数　{n - pass} 人</p>

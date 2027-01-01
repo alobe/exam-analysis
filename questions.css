@@ -1,0 +1,341 @@
+.question-panel .tools {
+  padding-bottom: 13px;
+}
+.question-panel .select span {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.point-action {
+  padding: 0 12px;
+  height: 35px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #454c56;
+}
+.point-action svg {
+  width: 16px;
+  height: 16px;
+}
+.rate-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 0 24px 17px;
+  color: #747e8d;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.rate-hint svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.point-warning {
+  padding: 10px 23px;
+  background: #fff7ee;
+  color: #985120;
+  font-size: 13px;
+}
+.question-grid {
+  display: grid;
+  grid-template-columns: 22% 17% 12% 16% 1fr 22px;
+  align-items: center;
+  padding: 0 24px;
+  gap: 0;
+}
+.question-grid.head button {
+  height: 100%;
+  justify-content: start;
+}
+.question-grid .sort-rate {
+  justify-self: end;
+  padding-right: 1px;
+  grid-column: 5;
+}
+.question-line {
+  position: relative;
+  min-height: 58px;
+  font-weight: 400;
+  text-align: left;
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  white-space: normal;
+  color: #525b68;
+  font-variant-numeric: tabular-nums;
+}
+.question-line::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 24px;
+  right: 24px;
+  border-bottom: 1px solid #eef0f4;
+}
+.question-row:last-child .question-line::after {
+  display: none;
+}
+.question-line > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.question-line b {
+  color: #252a32;
+  font-weight: 550;
+  padding: 9px 8px 9px 0;
+}
+.question-line .kind {
+  font-size: 12px;
+  justify-self: start;
+  padding: 3px 8px;
+  margin-right: 6px;
+  line-height: 18px;
+  border-radius: 6px;
+  color: #6e7784;
+  background: #f3f4f6;
+}
+.kind.choice {
+  background: #eaf2ff;
+  color: #386fc4;
+}
+.kind.blank {
+  background: #f2edff;
+  color: #7856b3;
+}
+.kind.written {
+  background: #fff1e6;
+  color: #c4622b;
+}
+.samples small {
+  color: #828a98;
+  font-size: 13px;
+}
+.rate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.rate strong {
+  min-width: 58px;
+  text-align: right;
+  font:
+    600 14px Arial,
+    sans-serif;
+  color: #313846;
+}
+.rate i {
+  border-radius: 10px;
+  display: block;
+  height: 7px;
+  flex: 1;
+  background: #f0f2f5;
+}
+.rate i i {
+  background: var(--accent);
+}
+.rate.good {
+  --accent: #36b78d;
+}
+.rate.mid {
+  --accent: #ffad4c;
+}
+.rate.low {
+  --accent: #fa806d;
+}
+.rate > span {
+  font-size: 13px;
+  color: #a45b23;
+}
+.expander {
+  color: #a0a8b2;
+  justify-self: end;
+  transition: transform 0.15s;
+}
+.question-line[aria-expanded='true'] .expander {
+  color: var(--orange);
+  transform: rotate(90deg);
+}
+button.question-line:hover:not(:disabled),
+.expanded .question-line {
+  background: #fffbf7;
+  color: #343b47;
+}
+.question-line:focus-visible {
+  outline-offset: -3px;
+}
+.question-details {
+  padding: 15px 24px 18px;
+  color: #707985;
+  background: #fafbfc;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+}
+.breakdown {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 10px;
+}
+.breakdown b {
+  color: #323742;
+  margin-left: 4px;
+}
+.answer-fields,
+.point-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 21px;
+  align-items: center;
+  gap: 8px;
+}
+.point-settings {
+  gap: 12px;
+}
+.point-settings .point-fields {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) 20px;
+}
+.field-head {
+  color: #767f8c;
+  font-size: 13px;
+}
+.point-list {
+  max-height: 44dvh;
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  scroll-padding-block: 10px;
+}
+.point-fields input[readonly] {
+  border-color: transparent;
+  background: #f6f7fa;
+  text-overflow: ellipsis;
+}
+.review-items {
+  display: grid;
+  gap: 10px;
+}
+dialog .point-fields input,
+dialog .answer-fields input {
+  padding: 8px;
+  font-size: 13px;
+}
+.point-settings > small,
+.review-items > small {
+  color: #676f7b;
+}
+.analysis-layout .pad p:last-child {
+  font-size: 13px;
+  color: #78808d;
+  margin: 16px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 1120px) {
+  .question-grid {
+    padding: 0 18px;
+  }
+  .rate-hint {
+    padding-inline: 18px;
+  }
+}
+@media (max-width: 760px) {
+  .question-grid {
+    grid-template-columns: 26% 17% 19% minmax(0, 1fr) 16px;
+    padding: 0 14px;
+  }
+  .question-grid .kind,
+  .question-grid.head span:nth-child(2) {
+    display: none;
+  }
+  .question-grid .sort-rate {
+    grid-column: 4;
+  }
+  .question-panel .tools {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 9px;
+  }
+  .question-panel .tools .row {
+    width: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .rate-hint {
+    padding: 2px 14px 12px;
+    font-size: 12px;
+  }
+  .question-panel .select,
+  .point-action {
+    padding: 0 9px;
+    gap: 5px;
+  }
+  .question-line {
+    font-size: 13px;
+    min-height: 54px;
+  }
+  .question-line b {
+    font-size: 12px;
+    padding-right: 2px;
+  }
+  .samples small {
+    font-size: 11px;
+  }
+  .rate {
+    gap: 4px;
+  }
+  .rate strong {
+    min-width: 47px;
+    font-size: 13px;
+  }
+  .question-line::after {
+    left: 14px;
+    right: 14px;
+  }
+  .question-details {
+    font-size: 12px;
+    padding: 14px;
+  }
+  .breakdown {
+    gap: 14px;
+  }
+  .breakdown b {
+    margin-left: 0;
+  }
+  .question-panel .expander {
+    width: 14px;
+  }
+  .point-settings .point-fields,
+  .answer-fields {
+    gap: 5px;
+  }
+  dialog .point-fields input,
+  dialog .answer-fields input {
+    padding: 9px 5px;
+  }
+}
+@media (max-width: 375px) {
+  .question-grid {
+    padding: 0 10px;
+  }
+  .question-grid.head {
+    font-size: 11px;
+  }
+  .rate i {
+    display: none;
+  }
+  .question-line b {
+    font-size: 11px;
+  }
+  .rate strong {
+    color: #313846;
+  }
+}
+.question-footer {
+  padding: 15px 24px;
+  font-size: 13px;
+}
+.question-footer svg {
+  height: 15px;
+  width: 15px;
+}
