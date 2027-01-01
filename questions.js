@@ -1,5 +1,5 @@
-// A question's full number identifies it within an exam. Keep section prefixes
-// when numbering restarts, and distinguish sibling parts such as 13(1) and 13(2).
+// A number is local to its parent. A type describes the work being assessed,
+// never the identity or the position of the question.
 export function questionKey(value) {
   const text = String(value ?? '')
     .normalize('NFKC')
@@ -19,43 +19,119 @@ export function questionKey(value) {
 export function questionLabel(q) {
   const id = questionKey(q)
   const m = id.match(/^(\d+)(?:\((\d+)\))?$/)
-  return m ? '第 ' + m[1] + ' 题' + (m[2] ? '（' + m[2] + '）' : '') : q
+  if (m) return '第 ' + m[1] + ' 题' + (m[2] ? '（' + m[2] + '）' : '')
+  return /^\(\d+\)$/.test(id) ? '（' + id.slice(1, -1) + '）' : q
 }
 
-// Section totals from old imports have no individual item data.
-export function isSection(q) {
-  return /^(?:(?:第?[一二三四五六七八九十百]+|第?\d+大题)[、.:]?)?(?:单项选择|多项选择|单选|多选|选择|填空|解答|计算|判断|简答|应用|证明|综合|阅读理解|作文)(?:题)?(?:总分|合计|小计)?$/.test(
-    questionKey(q),
+export function parsePath(value) {
+  const parts = Array.isArray(value)
+    ? value
+    : String(value || '').split(/[\/／›>＞]/)
+  return parts.map((x) => String(x ?? '').trim()).filter(Boolean)
+}
+
+export const pathText = (path) => parsePath(path).join(' / ')
+
+// A flat 13(1) and a nested "第13题" -> "（1）" denote the same leaf.
+export function address(item) {
+  const path = parsePath(item.path)
+  const q = String(item.q ?? '').trim()
+  const part = questionKey(q).match(/^(\d+)\((\d+)\)$/)
+  if (!part) return { path, q }
+  if (questionKey(path.at(-1)) !== part[1]) path.push(questionLabel(part[1]))
+  return { path, q: '（' + part[2] + '）' }
+}
+
+function keyPart(value) {
+  return questionKey(value).replace(/^(?:\((\d+)\)|第?(\d+)问)$/, '$1$2')
+}
+export const pathKey = (path) => JSON.stringify(path.map(keyPart))
+function numberParts(item) {
+  const { path, q } = address(item)
+  return [...path, q].map(keyPart)
+}
+export const questionId = (item) => JSON.stringify(numberParts(item))
+
+export function fullLabel(item) {
+  const { path, q } = address(item)
+  if (
+    /^\d+$/.test(questionKey(path.at(-1))) &&
+    /^\(\d+\)$/.test(questionKey(q))
+  ) {
+    const number = path.pop()
+    return [...path, questionLabel(questionKey(number) + questionKey(q))].join(
+      ' / ',
+    )
+  }
+  return [...path, questionLabel(q)].join(' / ')
+}
+
+// Pre-structure imports sometimes contained section totals only. A teacher can
+// still use any standalone label (including 作文) in an explicitly defined path.
+export function isSection(item) {
+  return (
+    item.summary === true ||
+    (item.path == null &&
+      !item.type &&
+      !item.max &&
+      /^(?:(?:第?[一二三四五六七八九十百]+|第?\d+大题)[、.:].+题|.+(?:合计|小计|总分))$/.test(
+        questionKey(item.q),
+      ))
   )
+}
+
+export function parentIds(items) {
+  const parents = new Set()
+  for (const item of items) {
+    const { path } = address(item)
+    for (let i = 1; i <= path.length; i++)
+      parents.add(pathKey(path.slice(0, i)))
+  }
+  return parents
+}
+
+export function structureError(items) {
+  const ids = new Set()
+  const parents = parentIds(items)
+  for (const item of items) {
+    if (!questionKey(item.q)) return '请填写小题号或题目名称。'
+    const id = questionId(item)
+    if (ids.has(id)) return fullLabel(item) + ' 重复，请核对所属大题和小题号。'
+    if (parents.has(id))
+      return fullLabel(item) + ' 已有子题，请移除整题小计，避免重复计分。'
+    ids.add(id)
+  }
+  return ''
 }
 
 const compare = new Intl.Collator('zh-CN', { numeric: true })
 export function questionStats(exam) {
   const map = new Map()
-  const parents = new Set()
   const catalog = (item) => {
-    const id = questionKey(item.q)
-    if (!id || isSection(id)) return null
-    const child = id.match(/^(\d+)\(\d+\)$/)
-    if (child) parents.add(child[1])
+    if (!questionKey(item.q) || isSection(item)) return null
+    const id = questionId(item)
     if (!map.has(id))
       map.set(id, {
         id,
-        q: item.q,
-        type: '',
+        ...address(item),
+        type: item.type || '',
         max: null,
         observed: new Set(),
         scores: [],
+        scoredRows: [],
       })
     const entry = map.get(id)
-    if (!entry.type && item.type) entry.type = item.type
+    if (!entry.defined && !entry.type && item.type) entry.type = item.type
     return entry
   }
   for (const def of exam.questions || []) {
     const entry = catalog(def)
-    if (entry && def.max > 0) entry.max = def.max
+    if (entry) {
+      entry.defined = true
+      if (def.max > 0) entry.max = def.max
+    }
   }
-  for (const row of exam.rows) {
+  for (const [rowIndex, row] of exam.rows.entries()) {
     if (row.status !== '已完成') continue
     const seen = new Set()
     for (const item of row.items) {
@@ -63,14 +139,43 @@ export function questionStats(exam) {
       if (!entry || seen.has(entry.id)) continue
       seen.add(entry.id)
       if (item.max > 0) entry.observed.add(item.max)
-      if (Number.isFinite(item.points) && item.points >= 0)
+      if (Number.isFinite(item.points) && item.points >= 0) {
         entry.scores.push(item.points)
+        entry.scoredRows.push(rowIndex)
+      }
     }
   }
-  return [...map.values()]
-    .filter((x) => !parents.has(x.id))
-    .sort((a, b) => compare.compare(a.id, b.id))
-    .map(({ observed, scores, ...entry }) => {
+  const parents = parentIds(map.values())
+  const entries = [...map.values()].filter((x) => !parents.has(x.id))
+  // Preserve named sections in paper order. Within each branch use natural
+  // numbering, including when some questions have their own children.
+  const siblings = new Map()
+  const paths = new Map()
+  for (const entry of entries) {
+    const parts = numberParts(entry)
+    paths.set(entry.id, parts)
+    for (let i = 0; i < parts.length; i++) {
+      const key = JSON.stringify(parts.slice(0, i))
+      if (!siblings.has(key)) siblings.set(key, new Set())
+      siblings.get(key).add(parts[i])
+    }
+  }
+  const indices = new Map()
+  for (const [parent, names] of siblings) {
+    const ordered = [...names]
+    if (ordered.every((x) => /^\d+$/.test(x))) ordered.sort(compare.compare)
+    indices.set(parent, new Map(ordered.map((v, i) => [v, i])))
+  }
+  return entries
+    .sort((a, b) => {
+      const left = paths.get(a.id),
+        right = paths.get(b.id)
+      const i = left.findIndex((key, i) => key !== right[i])
+      if (i < 0) return 0
+      const ranks = indices.get(JSON.stringify(left.slice(0, i)))
+      return ranks.get(left[i]) - ranks.get(right[i])
+    })
+    .map(({ observed, scores, defined, ...entry }) => {
       const high = scores.reduce((n, s) => Math.max(n, s), 0)
       const max = entry.max ?? (observed.size === 1 ? [...observed][0] : null)
       const conflict =
@@ -97,7 +202,8 @@ export function questionStats(exam) {
 }
 
 export function questionGuide(exam) {
-  return questionStats(exam).map(({ q, type, max, conflict }) => ({
+  return questionStats(exam).map(({ path, q, type, max, conflict }) => ({
+    path,
     q,
     type,
     max: conflict ? null : max,
@@ -111,35 +217,152 @@ export function formatRate(rate) {
   return +rate.toFixed(1) + '%'
 }
 
-export function reviewItems(row, guide) {
-  const byKey = new Map(guide.map((item) => [questionKey(item.q), item]))
-  const items = row.items.map((item) => {
-    const def = byKey.get(questionKey(item.q))
-    const mismatch = def?.max && item.max && def.max !== item.max
-    return {
-      ...item,
-      type: def?.type || item.type || '',
-      max: def?.max ?? item.max ?? null,
-      ...(mismatch && row.status !== '已完成' ? { detectedMax: item.max } : {}),
+// Roll up actual and possible points, never average percentages. The denominator
+// is specific to each scored leaf because some papers may be missing a score.
+export function groupedQuestions(entries, view, sort = 0) {
+  const root = []
+  const groups = new Map()
+  for (const entry of entries) {
+    const path =
+      view === 'type'
+        ? [entry.type || '未分类']
+        : view === 'flat'
+          ? []
+          : entry.path
+    let children = root
+    for (let i = 0; i < path.length; i++) {
+      const label = path[i]
+      const id =
+        view === 'type'
+          ? 'type:' + label
+          : 'path:' + pathKey(path.slice(0, i + 1))
+      if (!groups.has(id)) {
+        const group = {
+          id,
+          label,
+          children: [],
+          size: 0,
+          papers: new Set(),
+          max: 0,
+          total: 0,
+          possible: 0,
+          incomplete: false,
+        }
+        children.push(group)
+        groups.set(id, group)
+      }
+      const group = groups.get(id)
+      group.size++
+      for (const i of entry.scoredRows) group.papers.add(i)
+      if (!entry.max || entry.conflict) group.max = null
+      else if (group.max != null) group.max += Math.round(entry.max * 100)
+      if (entry.rate != null) {
+        group.total += Math.round(entry.total * 100)
+        group.possible += Math.round(entry.possible * 100)
+      } else if (entry.count) group.incomplete = true
+      children = group.children
     }
-  })
-  return items
+    children.push(entry)
+  }
+  for (const group of groups.values()) {
+    group.rate =
+      group.possible && !group.incomplete
+        ? (group.total * 100) / group.possible
+        : null
+    if (group.max != null) group.max /= 100
+    group.total /= 100
+    group.possible /= 100
+  }
+  if (sort) {
+    const byRate = (a, b) =>
+      a.rate == null
+        ? b.rate == null
+          ? 0
+          : 1
+        : b.rate == null
+          ? -1
+          : sort * (a.rate - b.rate)
+    root.sort(byRate)
+    for (const group of groups.values()) group.children.sort(byRate)
+  }
+  return { root, groups }
 }
 
-// Shared maximums are authoritative. Changing one during review updates the
-// question definition for this exam without altering anyone's earned points.
+export function reviewItems(row, guide) {
+  const byKey = new Map(guide.map((item) => [questionId(item), item]))
+  return row.items.map((item) => {
+    let def = byKey.get(questionId(item))
+    let ambiguous = false
+    // Older model integrations may omit the section. Match a partial number
+    // only when exactly one question in the entire exam has that suffix.
+    if (!def && !parsePath(item.path).length && !isSection(item)) {
+      const suffix = numberParts(item)
+      const candidates = guide.filter((d) => {
+        const parts = numberParts(d)
+        return (
+          parts.length > suffix.length &&
+          suffix.every((v, i) => v === parts.at(i - suffix.length))
+        )
+      })
+      if (candidates.length === 1) def = candidates[0]
+      else if (candidates.length > 1) ambiguous = true
+    }
+    const mismatch = def?.max && item.max && def.max !== item.max
+    const differentType = def?.type && item.type && def.type !== item.type
+    return {
+      ...item,
+      ...address(def || item),
+      type: def?.type || item.type || '',
+      max: def?.max ?? item.max ?? null,
+      ...(isSection(item) ? { summary: true } : {}),
+      ...(ambiguous ? { ambiguous: true } : {}),
+      ...(mismatch && row.status !== '已完成' ? { detectedMax: item.max } : {}),
+      ...(differentType && row.status !== '已完成'
+        ? { detectedType: item.type }
+        : {}),
+    }
+  })
+}
+
+// Apply address edits to every matching record atomically. Do not change earned
+// scores, notes, or student totals when renaming or moving a question.
+export function applyQuestions(exam, edits) {
+  const questions = edits.map(({ q, path, type, max }) => ({
+    ...address({ q, path }),
+    type,
+    max,
+  }))
+  const replacements = new Map(edits.map((t, i) => [t.id, questions[i]]))
+  return {
+    ...exam,
+    questions,
+    rows: exam.rows.map((row) => ({
+      ...row,
+      items: row.items.map((item) => {
+        const update = replacements.get(questionId(item))
+        if (!update || isSection(item)) return item
+        if (row.status !== '已完成')
+          return { ...item, path: update.path, q: update.q }
+        return { ...item, ...update, max: update.max ?? item.max }
+      }),
+    })),
+  }
+}
+
+// Shared maximums and types apply to the full exam.
 export function confirmRow(exam, row) {
   const definitions = new Map(
-    (exam.questions || []).map((d) => [questionKey(d.q), d]),
+    questionGuide(exam).map((d) => [questionId(d), d]),
   )
-  const current = new Map(questionStats(exam).map((d) => [d.id, d]))
-  for (const { q, max, type } of row.items) {
-    if (!max || isSection(q)) continue
-    const id = questionKey(q)
-    const prev = current.get(id)
-    if (prev && (prev.max !== max || prev.conflict)) {
-      definitions.set(id, { q: prev.q, max, type: prev.type || type || '' })
-    }
+  for (const item of row.items) {
+    if (isSection(item)) continue
+    const id = questionId(item)
+    const prev = definitions.get(id)
+    definitions.set(id, {
+      ...address(prev || item),
+      max: item.max || prev?.max || null,
+      type: item.type ?? prev?.type ?? '',
+    })
   }
   return {
     ...exam,

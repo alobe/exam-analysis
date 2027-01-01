@@ -5,6 +5,9 @@ import {
   set,
   delMany,
   readPreferences,
+  stageRule,
+  pendingRule,
+  clearRule,
   writePreferences,
 } from './storage.js'
 import { loadSettings, saveSettings, forgetKey } from './model-settings.js'
@@ -39,7 +42,7 @@ import {
 import { Metrics, Table, Analysis, Chart, Drop } from './Dashboard'
 import { Modal, Settings, Review, Upload, ExamForm } from './Forms'
 import { PointSettings } from './QuestionPanel'
-import { confirmRow, questionGuide } from './questions'
+import { confirmRow, questionGuide, applyQuestions } from './questions'
 import { upgradeDemo } from './demo'
 import './style.css'
 import './questions.css'
@@ -141,10 +144,10 @@ function App({ initial, initialSettings }) {
     for (const [i, r] of rows.entries()) {
       if (stop.current) break
       report('正在分析 ' + (i + 1) + ' / ' + rows.length + ' 份考卷')
+      const currentExam = state.current.exams.find((e) => e.id === eid)
       changeRow(eid, r.id, { status: '分析中' }, false)
       try {
         const images = await get(r.id)
-        const currentExam = state.current.exams.find((e) => e.id === eid)
         const data = await modelApi({
           ...c,
           images,
@@ -474,7 +477,7 @@ function App({ initial, initialSettings }) {
               review: '考卷详情与复核',
               upload: '上传考卷',
               info: '本地数据',
-              points: '小题分值设置',
+              points: '题目结构与分值',
             }[modal]
           }
           close={close}
@@ -488,9 +491,11 @@ function App({ initial, initialSettings }) {
               save={async (questions) => {
                 wait(true)
                 try {
-                  if (await change(exam.id, (e) => ({ ...e, questions }))) {
+                  if (
+                    await change(exam.id, (e) => applyQuestions(e, questions))
+                  ) {
                     show('')
-                    toast('小题分值已保存，统计已更新')
+                    toast('题目结构与分值已保存，统计已更新')
                   }
                 } finally {
                   wait(false)
@@ -556,6 +561,7 @@ function App({ initial, initialSettings }) {
                 const exams = db.exams.filter((e) => e !== exam)
                 if (!(await update({ exams, current: exams[0]?.id }))) return
                 writePreferences(exam.id, null)
+                clearRule(exam.id)
                 close()
                 await delMany(exam.rows.map((r) => r.id))
               }}
@@ -565,7 +571,11 @@ function App({ initial, initialSettings }) {
             <div hidden={modal !== 'upload'}>
               <Upload
                 key={exam.id}
-                saveRule={(rule) => change(exam.id, (e) => ({ ...e, rule }))}
+                stageRule={(rule) => stageRule(exam.id, rule)}
+                saveRule={async (rule) => {
+                  if (await change(exam.id, (e) => ({ ...e, rule })))
+                    clearRule(exam.id, rule)
+                }}
                 preferences={preferences}
                 onPreference={onPreference}
                 config={config}
@@ -619,7 +629,7 @@ function App({ initial, initialSettings }) {
                 {db.exams.length} 场考试
               </h3>
               <p>
-                考试、照片、成绩、评分标准、小题分值和阅卷偏好都保存在当前浏览器中。清除网站数据会移除这些记录，请及时导出。
+                考试、照片、成绩、评分标准、题目层级、题型、分值和阅卷偏好都保存在当前浏览器中。清除网站数据会移除这些记录，请及时导出。
               </p>
               <p>
                 模型地址、名称和推理强度会在保存后恢复。
@@ -655,10 +665,24 @@ async function init() {
   const db = saved || seed()
   if (!saved) await set('db', db)
   const settings = await loadSettings(db.config)
+  const recovered = []
   for (const e of db.exams) {
     upgradeDemo(e)
     e.preferences = readPreferences(e)
+    const pending = pendingRule(e.id)
+    if (pending !== null) {
+      e.rule = pending
+      recovered.push(e)
+    }
     for (const r of e.rows) if (r.status === '分析中') r.status = '待分析'
+  }
+  if (recovered.length) {
+    try {
+      await set('db', db)
+      for (const e of recovered) clearRule(e.id, e.rule)
+    } catch {
+      // The staged rubric will be retried on the next load.
+    }
   }
   createRoot(document.getElementById('root')).render(
     <App initial={db} initialSettings={settings} />,

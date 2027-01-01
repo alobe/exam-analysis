@@ -37,6 +37,7 @@ const profile = await mkdtemp(join(tmpdir(), 'exam-pages-test-'))
 let browser
 const errors = []
 let requests = 0
+let paperResult, lastPrompt
 async function openBrowser() {
   browser = await chromium.launchPersistentContext(profile, {
     executablePath: process.env.CHROME_BIN || '/usr/bin/chromium',
@@ -62,6 +63,7 @@ async function openBrowser() {
           },
         })
       const content = req.postDataJSON().messages[0].content
+      if (Array.isArray(content)) lastPrompt = content[0].text
       requests++
       assert.equal(req.postDataJSON().reasoning_effort, 'xhigh')
       assert.equal(req.headers().authorization, 'Bearer fake-key')
@@ -76,19 +78,21 @@ async function openBrowser() {
                 content:
                   typeof content === 'string'
                     ? 'OK'
-                    : JSON.stringify({
-                        name: '测试学生',
-                        score: 87,
-                        items: [
-                          {
-                            q: '第 13 题 (1)',
-                            points: 3.5,
-                            max: 5,
-                            type: '解答题',
-                          },
-                        ],
-                        num: '999',
-                      }),
+                    : JSON.stringify(
+                        paperResult ?? {
+                          name: '测试学生',
+                          score: 87,
+                          items: [
+                            {
+                              q: '第 13 题 (1)',
+                              points: 3.5,
+                              max: 5,
+                              type: '解答题',
+                            },
+                          ],
+                          num: '999',
+                        },
+                      ),
               },
             },
           ],
@@ -229,6 +233,17 @@ try {
   await page.getByText('小题得分率', { exact: false }).first().waitFor()
   assert.equal(await page.getByText('成绩排名', { exact: true }).count(), 0)
   assert.equal(await page.locator('.question-row').count(), 20)
+  assert.equal(
+    await page.locator('.question-panel > .question-group').count(),
+    3,
+  )
+  await click('全部收起')
+  assert.equal(await page.locator('.question-row').count(), 0)
+  await page.reload()
+  await page.getByRole('button', { name: '全部展开' }).waitFor()
+  assert.equal(await page.locator('.question-row').count(), 0)
+  await click('全部展开')
+  await click('全部小题')
   await page.getByLabel('筛选题型').selectOption('解答题')
   await page.locator('.question-row').nth(8).waitFor({ state: 'detached' })
   assert.equal(await page.locator('.question-row').count(), 8)
@@ -243,14 +258,141 @@ try {
   await page.locator('.question-panel').waitFor()
   assert.equal(await page.getByLabel('筛选题型').inputValue(), '解答题')
   assert.deepEqual(await page.locator('.rate strong').allTextContents(), rates)
-  await page.getByText('第 13 题（1）', { exact: true }).click()
+  assert.equal(
+    await page
+      .getByRole('button', { name: '全部小题', exact: true })
+      .getAttribute('aria-pressed'),
+    'true',
+  )
+  await page
+    .locator('.question-line')
+    .filter({ hasText: '第 13 题' })
+    .filter({ hasText: '（1）' })
+    .click()
   assert.ok(
     (await page.locator('.question-details').innerText()).includes('215 分'),
   )
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  // Non-math paper, with repeated local numbering, mixed types in one group
+  // and the same type used across two groups. Exercise the deployed UI too.
+  const field = (name) => dialog().getByLabel(name, { exact: true })
+  await click('考试管理')
+  await click('新建考试')
+  await field('考试名称').fill('语言应用测验')
+  await field('班级').fill('测试班')
+  await field('试卷满分').fill('15')
+  await click('创建考试')
+  await page.getByRole('heading', { name: '语言应用测验' }).waitFor()
+  await click('成绩分析')
+  await click('结构与分值')
+  await click('添加大题')
+  await field('所属大题 1').fill('一、阅读 / 材料甲')
+  await field('题型 1').fill('信息提取')
+  await field('满分 1').fill('2')
+  await click('添加小题')
+  assert.equal(await field('所属大题 2').inputValue(), '一、阅读 / 材料甲')
+  await field('题型 2').fill('词句辨析')
+  await field('满分 2').fill('8')
+  await click('添加大题')
+  await field('所属大题 3').fill('二、表达')
+  await field('题型 3').fill('信息提取')
+  await field('满分 3').fill('5')
+  assert.equal(
+    await field('题号 1').inputValue(),
+    await field('题号 3').inputValue(),
+  )
+  assert.ok(await dialog().evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await click('保存分值')
+  await dialog().waitFor({ state: 'detached' })
+  await click('上传考卷')
+  await field('阅卷方式').selectOption('grade')
+  await dialog().locator('textarea').fill('按卷面规则计分')
+  await page.reload()
+  await click('上传考卷')
+  assert.equal(
+    await dialog().locator('textarea').inputValue(),
+    '按卷面规则计分',
+  )
+  await page.keyboard.press('Escape')
+  await click('模型设置')
+  await apiKey().fill('fake-key')
+  await click('保存设置')
+  await dialog().waitFor({ state: 'detached' })
+  paperResult = {
+    name: '阅读样例',
+    score: 7,
+    items: [
+      {
+        q: '一、阅读',
+        points: 4,
+        children: [
+          {
+            q: '材料甲',
+            items: [
+              { q: '1', type: '信息提取', points: 2, max: 2 },
+              { q: '2', type: '词句辨析', points: 2, max: 8 },
+            ],
+          },
+        ],
+      },
+      {
+        q: '二、表达',
+        items: [{ q: '1', type: '信息提取', points: 3, max: 5 }],
+      },
+    ],
+  }
+  await click('上传考卷')
+  await page.locator('input[type=file]').setInputFiles(file)
+  await dialog()
+    .getByRole('button', { name: /开始分析/ })
+    .click()
+  await page.getByText('阅读样例', { exact: true }).click()
+  assert.ok(lastPrompt.includes('"path":["一、阅读","材料甲"]'))
+  assert.ok(lastPrompt.includes('按卷面规则计分'))
+  assert.equal(await field('所属大题 3').inputValue(), '二、表达')
+  assert.equal(await field('题型 2').inputValue(), '词句辨析')
+  assert.equal(await field('得分').count(), 3)
+  await click('确认成绩')
+  await dialog().waitFor({ state: 'detached' })
+  await click('成绩分析')
+  await page.locator('.question-line').first().waitFor()
+  const groupRates = () =>
+    page
+      .locator('.question-panel > .question-group > .group-line .group-rate')
+      .allTextContents()
+  assert.deepEqual(await groupRates(), ['40%', '60%'])
+  assert.deepEqual(await page.locator('.rate strong').allTextContents(), [
+    '100%',
+    '25%',
+    '60%',
+  ])
+  await click('按题型')
+  assert.deepEqual(await groupRates(), ['71.4%', '25%'])
+  await page.reload()
+  await page.locator('.group-line').first().waitFor()
+  assert.deepEqual(await groupRates(), ['71.4%', '25%'])
+  await click('结构与分值')
+  await click('大题改名')
+  await field('本级新名称').fill('一、现代文阅读')
+  await click('应用到 2 道小题')
+  assert.equal(
+    await field('所属大题 2').inputValue(),
+    '一、现代文阅读 / 材料甲',
+  )
+  await field('所属大题 3').fill('二、口语 / 材料乙')
+  await click('保存分值')
+  await dialog().waitFor({ state: 'detached' })
+  const download = page.waitForEvent('download')
+  await click('导出成绩')
+  const csv = await readFile(await (await download).path(), 'utf8')
+  assert.ok(csv.includes('一、现代文阅读 / 材料甲 / 第 1 题'))
+  assert.ok(csv.includes('二、口语 / 材料乙 / 第 1 题'))
+  assert.ok(csv.includes('"2","2","3"'))
+  assert.deepEqual(await groupRates(), ['71.4%', '25%'])
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
   console.log(
-    'Verified Pages site, styles, direct model protocol (mock), photo review, encrypted restart and removal:',
+    'Verified Pages site, styles, direct model protocol (mock), photo review, encrypted restart, rubric recovery, nested sections, types, weighted scores and export:',
     url,
   )
 } finally {

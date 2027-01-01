@@ -6,6 +6,12 @@ import {
   questionStats,
   questionGuide,
   questionKey,
+  questionId,
+  groupedQuestions,
+  structureError,
+  fullLabel,
+  applyQuestions,
+  pathText,
   formatRate,
   confirmRow,
   reviewItems,
@@ -37,7 +43,7 @@ test('区分小问，统一全半角题号，保留重新编号的大题前缀',
   })
   assert.deepEqual(
     questions.map((t) => t.id),
-    ['3', '13(1)', '13(2)'],
+    ['3', '13(1)', '13(2)'].map((q) => questionId({ q })),
   )
   assert.deepEqual(
     questions.map((t) => t.rate),
@@ -172,4 +178,243 @@ test('旧版示例迁移只升级原始示例明细，不拆分用户考卷', ()
   assert.equal(submitted.items.length, 3)
   assert.equal(custom.items.length, 3)
   assert.deepEqual(questionStats({ ...base, rows: [submitted] }), [])
+})
+
+test('同一题型跨大题汇总，重号不合并，多层题组按应得分加权', () => {
+  const items = [
+    {
+      path: ['一、阅读', '材料甲'],
+      q: '1',
+      type: '信息提取',
+      max: 2,
+      points: 2,
+    },
+    { path: ['一、阅读', '材料甲'], q: '2', type: '辨析题', max: 8, points: 2 },
+    {
+      path: ['一、阅读', '材料乙'],
+      q: '1',
+      type: '信息提取',
+      max: 3,
+      points: 0,
+    },
+    { path: ['二、写作'], q: '1', type: '辨析题', max: 2, points: 2 },
+    { path: [], q: '作文', type: '写作', max: 10, points: 5 },
+  ]
+  const exam = {
+    ...base,
+    rows: [
+      paper(items),
+      paper(items.map((t, i) => ({ ...t, points: [0, null, 3, null, 10][i] }))),
+    ],
+  }
+  assert.equal(structureError(items), '')
+  const entries = questionStats(exam)
+  assert.equal(entries.length, 5)
+  assert.equal(new Set(entries.map((t) => t.id)).size, 5)
+  const { root, groups } = groupedQuestions(entries, 'structure')
+  assert.deepEqual(
+    root.map((t) => t.label || t.q),
+    ['一、阅读', '二、写作', '作文'],
+  )
+  assert.deepEqual(
+    [...groups.values()].map((t) => [
+      t.label,
+      t.size,
+      t.max,
+      t.total,
+      t.possible,
+    ]),
+    [
+      ['一、阅读', 3, 13, 7, 18],
+      ['材料甲', 2, 10, 4, 12],
+      ['材料乙', 1, 3, 3, 6],
+      ['二、写作', 1, 2, 2, 2],
+    ],
+  )
+  assert.equal(formatRate(root[0].rate), '38.9%')
+  assert.equal(formatRate(root[0].children[0].rate), '33.3%')
+  const types = groupedQuestions(entries, 'type').root
+  assert.deepEqual(
+    types.map((t) => [t.label, t.size, t.rate]),
+    [
+      ['信息提取', 2, 50],
+      ['辨析题', 2, 40],
+      ['写作', 1, 75],
+    ],
+  )
+  assert.equal(groupedQuestions(entries, 'flat', 1).root[0].rate, 25)
+  assert.equal(
+    groupedQuestions(entries, 'structure', -1).root[0].label,
+    '二、写作',
+  )
+})
+
+test('自定义题号、多层题组、题型和成绩随结构变更保留', () => {
+  const source = {
+    path: ['甲卷', '听力', '对话一'],
+    q: 'A',
+    type: '听辨',
+    max: 5,
+    points: 1.5,
+    note: '得分依据',
+  }
+  const other = { ...source, path: ['乙卷', '听力', '对话一'], points: 4.5 }
+  const exam = {
+    ...base,
+    rows: [paper([source, other]), paper([source], '待复核')],
+  }
+  const entries = questionStats(exam)
+  assert.equal(entries.length, 2)
+  const edits = entries.map((t, i) =>
+    i
+      ? t
+      : {
+          ...t,
+          path: ['第一部分', '材料 A'],
+          q: '判断理由',
+          type: '开放题',
+          max: 3,
+        },
+  )
+  const changed = applyQuestions(exam, edits)
+  assert.equal(questionStats(changed)[0].rate, 50)
+  assert.equal(questionStats(changed)[1].rate, 90)
+  for (const row of changed.rows) {
+    assert.equal(fullLabel(row.items[0]), '第一部分 / 材料 A / 判断理由')
+    assert.equal(row.items[0].note, '得分依据')
+    assert.equal(row.items[0].points, 1.5)
+  }
+  assert.equal(changed.rows[0].items[1].points, 4.5)
+  assert.equal(pathText(questionGuide(changed)[0].path), '第一部分 / 材料 A')
+  assert.equal(questionGuide(changed)[0].type, '开放题')
+  assert.equal(source.path[0], '甲卷')
+  assert.match(structureError([source, { ...source, type: '新题型' }]), /重复/)
+  assert.match(
+    structureError([source, { path: ['甲卷', '听力'], q: '对话一' }]),
+    /整题小计/,
+  )
+  assert.equal(
+    questionId({ path: ['三', '第 13 题'], q: '（1）' }),
+    questionId({ path: ['三'], q: '13.1' }),
+  )
+})
+
+test('可读取嵌套的模型输出，只保留末级得分，题号信息不足时提示归属', () => {
+  const output = result(
+    {
+      score: 6,
+      items: [
+        {
+          q: '甲',
+          type: '选择题',
+          points: 4,
+          children: [
+            { q: '1', points: 2, max: 2 },
+            { q: '2', type: '多项选择', points: 2, max: 3 },
+          ],
+        },
+        { q: '乙', items: [{ q: '1', type: '作图题', points: 2, max: 4 }] },
+      ],
+    },
+    100,
+  )
+  assert.deepEqual(
+    output.items.map((x) => [...x.path, x.q, x.type]),
+    [
+      ['甲', '1', '选择题'],
+      ['甲', '2', '多项选择'],
+      ['乙', '1', '作图题'],
+    ],
+  )
+  const guide = questionGuide({ ...base, rows: [paper(output.items)] })
+  assert.deepEqual(
+    guide.map((t) => t.max),
+    [2, 3, 4],
+  )
+  const [first, second] = reviewItems(
+    paper([{ q: '1' }, { q: '2' }], '待复核'),
+    guide,
+  )
+  assert.ok(first.ambiguous)
+  assert.equal(first.max, null)
+  assert.equal(second.max, 3)
+  assert.deepEqual(second.path, ['甲'])
+  assert.equal(second.type, '多项选择')
+})
+
+test('父题小计不和小问重复统计，分值未知时不虚报整组得分率', () => {
+  const items = [
+    { path: ['甲'], q: '1', max: 10, points: 8 },
+    { path: ['甲', '第 1 题'], q: '（1）', max: 4, points: 3 },
+    { path: ['甲', '第 1 题'], q: '（2）', max: null, points: 5 },
+    { path: ['乙'], q: '1', max: 4, points: 4 },
+  ]
+  const entries = questionStats({ ...base, rows: [paper(items)] })
+  assert.equal(entries.length, 3)
+  const { root } = groupedQuestions(entries, 'structure')
+  assert.equal(root[0].rate, null)
+  assert.equal(root[0].incomplete, true)
+  assert.equal(root[1].rate, 100)
+  assert.equal(root[0].papers.size, 1)
+})
+
+test('只迁移未修改的旧版示例，保留自建试卷与用户自定义分值', () => {
+  const demo = seed().exams[0]
+  const before = demo.rows[0]
+  const items = before.items.map(({ path, ...t }, i) =>
+    i < 8 ? { ...t, type: '选择题' } : t,
+  )
+  const original = { ...before, items }
+  const modified = {
+    ...before,
+    items: items.map((t, i) => (i ? t : { ...t, type: '我的题型' })),
+  }
+  const exam = { ...demo, demoVersion: 2, rows: [original, modified] }
+  upgradeDemo(exam)
+  assert.equal(original.items[0].path[0], '一、选择题')
+  assert.equal(modified.items[0].path, undefined)
+  assert.equal(modified.items[0].type, '我的题型')
+  assert.equal(exam.demoVersion, 3)
+  const custom = {
+    ...demo,
+    demoVersion: 2,
+    rows: [{ ...before, items }],
+    questions: [{ q: '1', max: 3 }],
+  }
+  upgradeDemo(custom)
+  assert.equal(custom.rows[0].items[0].path, undefined)
+})
+
+test('已复核的题目结构按考试保存，后续批次不依赖某位学生的考卷', () => {
+  const row = {
+    id: 'r',
+    ...paper([
+      { path: ['识图与作图'], q: 'A', points: 2, max: 4, type: '作图题' },
+    ]),
+  }
+  const exam = confirmRow({ ...base, rows: [row] }, row)
+  const guide = questionGuide({ ...exam, rows: [] })
+  assert.deepEqual(guide, [
+    { path: ['识图与作图'], q: 'A', type: '作图题', max: 4 },
+  ])
+  assert.equal(guide[0].points, undefined)
+})
+
+test('待复核的原始题型和分值与设置不同时，保留原值供人工核对', () => {
+  const detected = { path: ['阅读'], q: '1', type: '判断题', max: 2, points: 1 }
+  const row = paper([detected], '待复核')
+  const target = {
+    id: questionId(detected),
+    path: ['文段'],
+    q: '1',
+    type: '多选题',
+    max: 5,
+  }
+  const exam = applyQuestions({ ...base, rows: [row] }, [target])
+  const [item] = reviewItems(exam.rows[0], questionGuide(exam))
+  assert.equal(item.type, '多选题')
+  assert.equal(item.detectedType, '判断题')
+  assert.equal(item.max, 5)
+  assert.equal(item.detectedMax, 2)
+  assert.equal(item.points, 1)
 })

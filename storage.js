@@ -6,13 +6,22 @@ export const set = (k, v) => db.set(k, v, store)
 export const delMany = (keys) => db.delMany(keys, store)
 
 // Save small UI choices synchronously so closing a tab immediately after a
-// toggle doesn't lose it. Keep model credentials and exam content in IndexedDB.
+// toggle doesn't lose it. Preferences never contain model credentials or scores.
 const preferenceKey = (id) => 'exam-analysis:preferences:' + id
 export function writePreferences(id, value) {
   try {
     if (!value) localStorage.removeItem(preferenceKey(id))
     else {
-      const { mode, group, status, scoreSort, rateSort, questionType } = value
+      const {
+        mode,
+        group,
+        status,
+        scoreSort,
+        rateSort,
+        questionType,
+        questionView,
+        foldedGroups,
+      } = value
       localStorage.setItem(
         preferenceKey(id),
         JSON.stringify({
@@ -22,6 +31,8 @@ export function writePreferences(id, value) {
           scoreSort,
           rateSort,
           questionType,
+          questionView,
+          foldedGroups,
         }),
       )
     }
@@ -39,4 +50,30 @@ export function readPreferences(exam) {
     // Fall back to the last snapshot when localStorage is unavailable.
   }
   return exam.preferences || {}
+}
+
+// The page can be refreshed while an IndexedDB transaction is in flight.
+// Keep only the last pending rubric and remove it once the matching write commits.
+const ruleKey = (id) => 'exam-analysis:pending-rule:' + id
+export function stageRule(id, rule) {
+  try {
+    localStorage.setItem(ruleKey(id), rule)
+  } catch {
+    // The regular IndexedDB save on blur can still succeed.
+  }
+}
+export function pendingRule(id) {
+  try {
+    return localStorage.getItem(ruleKey(id))
+  } catch {
+    return null
+  }
+}
+export function clearRule(id, expected) {
+  try {
+    if (expected === undefined || pendingRule(id) === expected)
+      localStorage.removeItem(ruleKey(id))
+  } catch {
+    // Storage may be disabled.
+  }
 }

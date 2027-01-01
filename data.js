@@ -1,5 +1,12 @@
 import { demoRows } from './demo.js'
-import { questionKey, formatRate, questionLabel } from './questions.js'
+import {
+  questionId,
+  formatRate,
+  questionLabel,
+  fullLabel,
+  parsePath,
+  pathText,
+} from './questions.js'
 import { directModel } from './model.js'
 export const isPages = import.meta.env?.MODE === 'pages'
 export const uid = () =>
@@ -21,7 +28,7 @@ export function seed() {
     max: 100,
     rows,
     demo: true,
-    demoVersion: 2,
+    demoVersion: 3,
   }
   return { exams: [exam], current: exam.id, config: defaults }
 }
@@ -49,17 +56,40 @@ export function result(data, max) {
       : ''
   const number = (v) =>
     str(v) && Number.isFinite(+v) && +v >= 0 && +v <= max ? round(+v) : null
-  const items = Array.isArray(data.items)
-    ? data.items.slice(0, 300).map((i) => ({
-        q: str(i?.q),
-        points: number(i?.points),
-        max:
-          number(i?.max ?? i?.maxPoints ?? i?.fullScore ?? i?.max_score) ||
-          null,
-        type: str(i?.type).slice(0, 40),
-        note: str(i?.note),
-      }))
-    : []
+  const items = []
+  function collect(list, parent = [], inheritedType = '', depth = 0) {
+    if (!Array.isArray(list) || depth > 12) return
+    for (const i of list) {
+      if (items.length >= 300) break
+      if (!i || typeof i !== 'object') continue
+      const children = [i.children, i.items, i.questions].find(
+        (v) => Array.isArray(v) && v.length,
+      )
+      const q = str(i.q ?? i.number ?? i.title)
+      const type = str(i.type).slice(0, 40) || inheritedType
+      const source = i.path ?? [i.section, i.group, i.parent].filter(Boolean)
+      const path = parsePath(source)
+        .slice(0, 12)
+        .map((x) => x.slice(0, 120))
+      const location = path.length ? path : parent
+      if (children) {
+        collect(children, q ? [...location, q] : location, type, depth + 1)
+        continue
+      }
+      items.push({
+        path: location,
+        q,
+        type,
+        points: number(i.points),
+        max: number(i.max ?? i.maxPoints ?? i.fullScore ?? i.max_score) || null,
+        note: str(i.note),
+        ...(i.summary === true || i.kind === 'subtotal'
+          ? { summary: true }
+          : {}),
+      })
+    }
+  }
+  collect(data.items ?? data.questions)
   return {
     name: str(data.name),
     num: str(data.num),
@@ -104,8 +134,8 @@ export function exportCSV(exam) {
     ...(exam.questions || []),
     ...exam.rows.flatMap((r) => r.items),
   ]) {
-    const id = questionKey(t.q)
-    if (id && !labels.has(id)) labels.set(id, t.q)
+    const id = questionId(t)
+    if (t.q && !labels.has(id)) labels.set(id, fullLabel(t))
   }
   const questions = [...labels.values()]
   const grid = [
@@ -123,7 +153,7 @@ export function exportCSV(exam) {
     ],
     ...exam.rows.map((r) => {
       const confirmed = r.status === '已完成'
-      const points = new Map(r.items.map((t) => [questionKey(t.q), t.points]))
+      const points = new Map(r.items.map((t) => [questionId(t), t.points]))
       return [
         exam.title,
         exam.cls,
@@ -146,6 +176,7 @@ export function exportRates(exam, entries, n) {
     [
       '考试',
       '班级',
+      '所属大题 / 题组',
       '题号',
       '题型',
       '满分',
@@ -161,6 +192,7 @@ export function exportRates(exam, entries, n) {
     ...entries.map((t) => [
       exam.title,
       exam.cls,
+      pathText(t.path),
       questionLabel(t.q),
       t.type,
       t.conflict ? '分值冲突' : t.max,

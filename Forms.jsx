@@ -1,4 +1,14 @@
-import { questionKey, questionGuide, reviewItems, isSection } from './questions'
+import { QuestionSuggestions } from './QuestionPanel'
+import {
+  questionId,
+  questionGuide,
+  reviewItems,
+  isSection,
+  parsePath,
+  pathText,
+  structureError,
+  fullLabel,
+} from './questions'
 import { canRemember } from './model-settings.js'
 import { effortLabels, modelEndpoint } from './model.js'
 import React, { useEffect, useRef, useState } from 'react'
@@ -338,11 +348,19 @@ export function Upload({
   preferences,
   onPreference,
   saveRule,
+  stageRule,
 }) {
   const ref = useRef()
   const [group, setGroup] = useState(preferences.group ?? false)
   const [mode, setMode] = useState(preferences.mode || 'read')
   const [rule, setRule] = useState(exam.rule || '')
+  const unsaved = useRef(null)
+  function flushRule() {
+    if (unsaved.current == null) return
+    saveRule(unsaved.current)
+    unsaved.current = null
+  }
+  useEffect(() => flushRule, [])
   function add(list) {
     if (list) setFiles([...files, ...list])
     else ref.current.click()
@@ -428,11 +446,13 @@ export function Upload({
           <textarea
             rows="4"
             value={rule}
-            onChange={(e) => setRule(e.target.value)}
-            onBlur={() => {
-              if (rule !== (exam.rule || '')) saveRule(rule)
+            onChange={(e) => {
+              setRule(e.target.value)
+              unsaved.current = e.target.value
+              stageRule(e.target.value)
             }}
-            placeholder="输入各题答案和分值，离开输入框后自动保存"
+            onBlur={flushRule}
+            placeholder="输入各题答案和分值，自动保存在本机"
           />
         </label>
       )}
@@ -483,28 +503,42 @@ export function Review({ row, exam, save, remove, analyze }) {
       'items',
       r.items.map((t, j) => {
         if (i !== j) return t
-        if (key === 'q') {
-          const def = guide.find((x) => questionKey(x.q) === questionKey(value))
-          if (def) return { ...t, ...def, q: value }
+        const next = { ...t, [key]: value }
+        if (key === 'q' || key === 'path') {
+          const def = guide.find((x) => questionId(x) === questionId(next))
+          delete next.summary
+          delete next.detectedMax
+          delete next.detectedType
+          delete next.ambiguous
+          if (def) return { ...next, type: def.type, max: def.max ?? t.max }
         }
-        return { ...t, [key]: value }
+        return next
       }),
     )
-  const present = new Set(r.items.map((t) => questionKey(t.q)))
-  const remaining = guide.filter((t) => !present.has(questionKey(t.q)))
+  const present = new Set(r.items.map(questionId))
+  const remaining = guide.filter((t) => !present.has(questionId(t)))
   function addItem() {
-    let index = r.items.length + 1
-    while (present.has(String(index))) index++
+    const last = r.items.at(-1)
+    const path = last?.path || []
+    let index = 1
+    while (present.has(questionId({ path, q: String(index) }))) index++
     patch('items', [
       ...r.items,
-      { ...(remaining[0] || { q: '第 ' + index + ' 题' }), points: '' },
+      {
+        ...(remaining[0] || {
+          path,
+          q: '第 ' + index + ' 题',
+          type: last?.type || '',
+        }),
+        points: '',
+      },
     ])
   }
   const sum = round(r.items.reduce((a, b) => a + Number(b.points), 0))
   const duplicate =
     r.num?.trim() &&
     exam.rows.some((t) => t.id !== r.id && t.num === r.num.trim())
-  const repeated = present.size !== r.items.length
+  const structureProblem = structureError(r.items)
   const missing = r.items.some((t) => t.points === '' || t.points == null)
   const mismatch = !!r.items.length && (missing || sum !== +r.score)
   return (
@@ -557,13 +591,14 @@ export function Review({ row, exam, save, remove, analyze }) {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (repeated || r.items.some((t) => !questionKey(t.q)))
-            return alert('请检查题号，题号不能为空或重复')
+          if (structureProblem) return alert(structureProblem)
+          if (r.items.some((t) => t.ambiguous))
+            return alert('有重号的小题，请先核对所属大题。')
           const otherScores = new Map()
           for (const other of exam.rows) {
             if (other.id === row.id || other.status !== '已完成') continue
             for (const t of other.items) {
-              const id = questionKey(t.q)
+              const id = questionId(t)
               otherScores.set(
                 id,
                 Math.max(otherScores.get(id) || 0, t.points || 0),
@@ -571,11 +606,11 @@ export function Review({ row, exam, save, remove, analyze }) {
             }
           }
           for (const t of r.items) {
-            const id = questionKey(t.q)
+            const id = questionId(t)
             if (t.max && Number(t.max) < otherScores.get(id))
-              return alert(t.q + ' 满分不能低于其他已确认考卷的该题得分。')
-            if (/^\d+\(\d+\)$/.test(id) && present.has(id.split('(')[0]))
-              return alert('同一道题请仅保留各小问，避免重复计算整题得分。')
+              return alert(
+                fullLabel(t) + ' 满分不能低于其他已确认考卷的该题得分。',
+              )
           }
           if (
             mismatch &&
@@ -592,8 +627,10 @@ export function Review({ row, exam, save, remove, analyze }) {
               error: '',
               mode,
               items: r.items.map((t) => ({
+                path: parsePath(t.path),
                 q: t.q.trim(),
-                type: t.type || '',
+                ...(t.summary ? { summary: true } : {}),
+                type: t.type?.trim() || '',
                 note: t.note || '',
                 max: t.max ? +t.max : null,
                 points: t.points === '' || t.points == null ? null : +t.points,
@@ -677,15 +714,42 @@ export function Review({ row, exam, save, remove, analyze }) {
         {r.items.length > 0 && (
           <div className="review-items">
             <small>
-              请细分到每个小问。同场考试共用满分，无法确认时可暂时留空。
+              按最小计分项录入。大题可留空，多级用「/」分隔。同一场考试共用题型与满分。
             </small>
-            <div className="answer-fields field-head">
-              <span>题号</span>
-              <span>得分</span>
-              <span>满分</span>
-            </div>
+            <QuestionSuggestions items={[...guide, ...r.items]} />
             {r.items.map((t, i) => (
-              <div key={i}>
+              <div key={i} className="review-item">
+                <div className="answer-meta">
+                  <label>
+                    所属大题 / 题组
+                    <input
+                      aria-label={'所属大题 ' + (i + 1)}
+                      value={
+                        Array.isArray(t.path) ? pathText(t.path) : t.path || ''
+                      }
+                      maxLength={600}
+                      list="question-paths"
+                      placeholder="选填，如一、阅读 / 材料甲"
+                      onChange={(e) => edit(i, 'path', e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    题型
+                    <input
+                      aria-label={'题型 ' + (i + 1)}
+                      value={t.type || ''}
+                      maxLength={40}
+                      list="question-types"
+                      placeholder="自定义"
+                      onChange={(e) => edit(i, 'type', e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="answer-fields field-head">
+                  <span>小题号</span>
+                  <span>得分</span>
+                  <span>满分</span>
+                </div>
                 <div className="answer-fields">
                   <input
                     aria-label="题号"
@@ -728,9 +792,19 @@ export function Review({ row, exam, save, remove, analyze }) {
                     <X size={16} />
                   </button>
                 </div>
-                {isSection(t.q) && (
+                {t.ambiguous && (
+                  <small className="orange" role="alert">
+                    多个大题使用了相同题号，请填写所属大题。
+                  </small>
+                )}
+                {isSection(t) && (
                   <small className="orange">
                     大题汇总不计入小题得分率，请按小题录入。
+                  </small>
+                )}
+                {t.detectedType && (
+                  <small className="orange">
+                    模型识别题型为「{t.detectedType}」，与本场设置不同，请核对。
                   </small>
                 )}
                 {t.detectedMax && (
@@ -741,13 +815,18 @@ export function Review({ row, exam, save, remove, analyze }) {
                 {t.note && <small>{t.note}</small>}
               </div>
             ))}
+            {structureProblem && (
+              <small className="danger" role="alert">
+                {structureProblem}
+              </small>
+            )}
           </div>
         )}
         {!!r.items.length && (
           <button
             type="button"
             className="plain orange"
-            disabled={missing}
+            disabled={missing || !!structureProblem}
             onClick={() => patch('score', sum)}
           >
             {missing ? '分题成绩不全' : '使用分题合计 ' + sum + ' 分'}

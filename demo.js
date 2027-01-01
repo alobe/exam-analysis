@@ -15,6 +15,7 @@ function exampleItems(i) {
   const random = () =>
     (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
   const items = Array.from({ length: 20 }, (_, j) => ({
+    path: [j < 8 ? '一、选择题' : j < 12 ? '二、填空题' : '三、解答题'],
     q:
       j < 12
         ? '第 ' + (j + 1) + ' 题'
@@ -23,7 +24,7 @@ function exampleItems(i) {
           ' 题（' +
           (1 + (j % 2)) +
           '）',
-    type: j < 8 ? '选择题' : j < 12 ? '填空题' : '解答题',
+    type: j < 6 ? '单选题' : j < 8 ? '多选题' : j < 12 ? '填空题' : '解答题',
     max: 5,
     points: 5,
   }))
@@ -58,7 +59,7 @@ export function demoRows(uid) {
 }
 
 export function upgradeDemo(exam) {
-  if (!exam.demo || exam.max !== 100 || exam.demoVersion >= 2) return
+  if (!exam.demo || exam.max !== 100 || exam.demoVersion >= 3) return
   for (const row of exam.rows) {
     const i = Number(row.num) - 20260101
     if (
@@ -69,9 +70,26 @@ export function upgradeDemo(exam) {
       row.name !== names[i] ||
       row.score !== scores[i] ||
       row.status !== '已完成' ||
-      row.items.length !== 3
+      ![3, 20].includes(row.items.length)
     )
       continue
+    if (row.items.length === 20) {
+      const expected = exampleItems(i)
+      if (
+        !exam.questions?.length &&
+        row.items.every(
+          (item, j) =>
+            !item.path &&
+            !item.note &&
+            item.type === (j < 8 ? '选择题' : expected[j].type) &&
+            ['q', 'max', 'points'].every(
+              (key) => item[key] === expected[j][key],
+            ),
+        )
+      )
+        row.items = expected
+      continue
+    }
     const a = Math.round(row.score * 0.4),
       b = Math.round(row.score * 0.2)
     if (
@@ -86,5 +104,5 @@ export function upgradeDemo(exam) {
       row.items = exampleItems(i)
     }
   }
-  exam.demoVersion = 2
+  exam.demoVersion = 3
 }
