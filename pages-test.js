@@ -221,8 +221,10 @@ try {
   assert.equal(await page.getByText('成绩排名', { exact: true }).count(), 0)
   assert.equal(await page.locator('.question-row').count(), 20)
   await page.getByLabel('筛选题型').selectOption('解答题')
+  await page.locator('.question-row').nth(8).waitFor({ state: 'detached' })
   assert.equal(await page.locator('.question-row').count(), 8)
   await page.getByLabel('按得分率排序').click()
+  await page.locator('.sort-rate .lucide-arrow-up').waitFor()
   const rates = await page.locator('.rate strong').allTextContents()
   assert.deepEqual(
     rates,

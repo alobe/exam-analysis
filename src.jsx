@@ -71,22 +71,26 @@ function App({ initial, initialSettings }) {
     clearTimeout(timer.current)
     timer.current = setTimeout(() => say(''), 4500)
   }
-  function update(patch, save = true) {
+  async function update(patch, save = true) {
     const prev = state.current
     const next = { ...prev, ...patch }
     state.current = next
-    render(next)
-    if (save)
-      return set('db', next)
-        .then(() => true)
-        .catch(() => {
-          if (state.current === next) {
-            state.current = prev
-            render(prev)
-          }
-          alert('本地保存失败，请检查浏览器存储空间并导出成绩')
-          return false
-        })
+    // Compose queued writes from the latest snapshot, but show saved data only
+    // after its IndexedDB transaction commits. Never repaint an older snapshot.
+    if (save) {
+      try {
+        await set('db', next)
+      } catch {
+        if (state.current === next) {
+          state.current = prev
+          render(prev)
+        }
+        alert('本地保存失败，请检查浏览器存储空间并导出成绩')
+        return false
+      }
+    }
+    if (state.current === next) render(next)
+    return true
   }
   function change(id, fn, save = true) {
     return update(
@@ -246,10 +250,9 @@ function App({ initial, initialSettings }) {
       run(rows)
     }
   }
-  function edit(e) {
+  async function edit(e) {
     if (progress) return toast('分析期间暂不能修改考试')
-    update({ current: e.id })
-    show('edit')
+    if (await update({ current: e.id })) show('edit')
   }
   return (
     <div onClick={() => toggle(false)}>

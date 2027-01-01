@@ -340,8 +340,8 @@ export function Upload({
   saveRule,
 }) {
   const ref = useRef()
-  const group = preferences.group ?? false
-  const mode = preferences.mode || 'read'
+  const [group, setGroup] = useState(preferences.group ?? false)
+  const [mode, setMode] = useState(preferences.mode || 'read')
   const [rule, setRule] = useState(exam.rule || '')
   function add(list) {
     if (list) setFiles([...files, ...list])
@@ -394,7 +394,10 @@ export function Upload({
             <input
               type="checkbox"
               checked={group}
-              onChange={(e) => onPreference({ group: e.target.checked })}
+              onChange={(e) => {
+                setGroup(e.target.checked)
+                onPreference({ group: e.target.checked })
+              }}
             />
             合并为同一位学生的多页考卷（按上方顺序，最多 10 页）
           </label>
@@ -410,7 +413,10 @@ export function Upload({
         <select
           aria-label="阅卷方式"
           value={mode}
-          onChange={(e) => onPreference({ mode: e.target.value })}
+          onChange={(e) => {
+            setMode(e.target.value)
+            onPreference({ mode: e.target.value })
+          }}
         >
           <option value="read">识别老师已批阅的分数</option>
           <option value="grade">根据参考答案自动评分</option>
